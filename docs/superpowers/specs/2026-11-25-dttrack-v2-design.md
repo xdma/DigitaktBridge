@@ -197,9 +197,11 @@ was proven in Third Planet's Harmony Link).
 
 ## Implementation notes (night of 2026-11-25, Mac only)
 
-- Alignment (step 2) ended up different from "fix the offset once at sync": the shared timeline (`timeline.h`)
-  decides which host cycle a call belongs to from the time since its newest entry (under 0.85 block = the same
-  cycle). Per-instance cycle counting broke for instances called late in a cycle (found in code review).
+- Alignment (step 2): the shared timeline (`timeline.h`) numbers its entries, one per host cycle. A reader that
+  used the newest entry last block starts a new cycle; one that sees exactly one new entry copies it. Time since
+  the newest entry decides only on join or after missed blocks (under 0.85 block = the same cycle); that guess is
+  wrong for a reader joining while it runs earlier in the cycle than the existing ones (one block behind).
+  The status file logs VstTimeInfo nanoSeconds per instance, to learn whether the MPC offers a real cycle id.
 - A change of the shared latency over 1 ms jumps the timeline (crossfaded) instead of steering.
 - The controls' 0.5 s quiet time applies after load/reset only, not after a Source change.
 - The skin is hand-made by `tools/make_skin.py` (gen_ui.py output plus two Label lines).
