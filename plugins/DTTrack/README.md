@@ -14,9 +14,9 @@ MPC effects. Prototype.
 | --- | --- |
 | Volume | Output gain, dB |
 | Source | Main, Track 1–16, Delay, Reverb, Chorus or Input (the Digitakt's Overbridge pairs) |
-| Extra | Safety latency on top of the automatic minimum, ms. Raise it if you hear clicks |
+| Extra | Safety latency on top of the automatic minimum, ms (default 4). Raise it if you hear clicks |
 
-MIDI is ignored. The Digitakt's USB MIDI keeps working while DT Track runs.
+Starts, resyncs and Source changes fade or crossfade over 5 ms. MIDI is ignored. The Digitakt's USB MIDI keeps working while DT Track runs.
 
 ## What works and what does not
 
