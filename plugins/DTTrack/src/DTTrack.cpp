@@ -16,6 +16,8 @@
 //   Source   which Overbridge pair to play: Main, Track 1-16, Delay, Reverb, Chorus, Input.
 //   Extra    safety latency on top of the automatic minimum (ms). Raise it if you hear clicks.
 //   Transpose  semitones added to notes from the MPC track (60 = the sample's own pitch).
+//   Mute, SOUND and LFO controls (cc_params.h): sent to the Digitakt track as CCs when turned,
+//            never on load; turning the Digitakt's own encoders moves them too.
 //
 // Starts, resyncs and Source changes fade or crossfade over 5 ms (reader.h).
 // MIDI: notes from the MPC track play the Digitakt track (channel = track number,
@@ -27,8 +29,10 @@
 #include "reader.h"
 #include "midi.h"
 #include "notes.h"
+#include "cc_params.h"
 
 #include <cmath>
+#include <cstdio>
 
 namespace {
 
@@ -38,13 +42,18 @@ enum ParamIndex
     kSource,
     kExtra,
     kTranspose,
+    kFirstCc,                                     // the Digitakt controls (cc_params.h), in table order
+    kAfterCc = kFirstCc + dtb::cc::kCount,
 #ifdef DTTRACK_TEST_INVERT
-    kInvert,   // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
-#endif
+    kInvert = kAfterCc,   // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
     kNumParams
+#else
+    kNumParams = kAfterCc
+#endif
 };
 
-constexpr float kDefaultExtraMs = 4.0f;   // margin to underruns was only 2.5-3 ms at 2 ms
+constexpr float kDefaultExtraMs = 4.0f;
+constexpr int kMaxNotifications = 24;     // parameter changes told to the MPC per block (Kolo's finding)   // margin to underruns was only 2.5-3 ms at 2 ms
 
 float dbToGain(float dB) { return dB <= -40.0f ? 0.0f : std::pow(10.0f, dB / 20.0f); }
 
@@ -61,15 +70,20 @@ public:
         addParam(mpc::choiceParam("source", "Source", sources, 1));
         addParam(mpc::floatParam("extra", "Extra", 0.0f, 20.0f, kDefaultExtraMs, "ms", 1));
         addParam(mpc::intParam("transpose", "Transpose", -36, 36, 0, "st"));
+        for (const dtb::cc::Def& d : dtb::cc::kDefs) addParam(ccParam(d));
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
 
-        addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});
+        static_assert(kNumParams >= kAfterCc, "parameter order");
+        addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
         addProgram("Main", {0, 0, kDefaultExtraMs, 0});
 
         slot_ = dtb::acquire();
         midi_ = dtb::midi::acquire();
+        int v[dtb::cc::kCount];
+        ccValues(v);
+        sender_.rebaseline(v);
     }
 
     ~DTTrack() override
@@ -87,10 +101,29 @@ public:
         reset();
     }
 
+    // Resume, state load, program change: values now are what the Digitakt is assumed to have.
     void reset() override
     {
         reader_.reset();
         gain_ = dbToGain(get(kVolume));
+        int v[dtb::cc::kCount];
+        ccValues(v);
+        sender_.rebaseline(v);
+        for (bool& p : notifyPending_) p = false;
+    }
+
+    // Bipolar controls read as -64..63 (hi-res: -64.0..63.9), like on the Digitakt.
+    bool formatValue(int index, float plain, std::string& out) override
+    {
+        if (index < kFirstCc || index >= kAfterCc) return false;
+        const dtb::cc::Def& d = dtb::cc::kDefs[index - kFirstCc];
+        char buf[16];
+        const int v = (int) std::lround(plain);
+        if (d.kind == dtb::cc::Kind::Bipolar) std::snprintf(buf, sizeof buf, "%d", v - 64);
+        else if (d.kind == dtb::cc::Kind::HiRes) std::snprintf(buf, sizeof buf, "%.1f", (v - 8192) / 128.0);
+        else return false;
+        out = buf;
+        return true;
     }
 
     void process(mpc::ProcessContext& ctx) override
@@ -119,6 +152,33 @@ public:
             notes_.event(e.data[0], e.data[1], e.data[2], sink);
         }
 
+        // Controls: the Digitakt's encoders first (they set value and baseline), then what
+        // changed here goes out (cc_params.h).
+        int v[dtb::cc::kCount];
+        ccValues(v);
+        if (midi_)
+        {
+            dtb::midi::InCC in;
+            while (midi_->popInbound(in))
+            {
+                int value = 0;
+                const int i = sender_.inbound(in.cc, in.value, v, value);
+                if (i < 0) continue;
+                v[i] = value;
+                set(kFirstCc + i, (float) value);
+                notifyPending_[i] = true;
+            }
+        }
+        sender_.process(v, channel, n, sink);
+        int told = 0;
+        for (int i = 0; i < dtb::cc::kCount && told < kMaxNotifications; ++i)
+            if (notifyPending_[i])
+            {
+                notifyHostParameterChanged(kFirstCc + i);
+                notifyPending_[i] = false;
+                ++told;
+            }
+
         float* outs[2] = {outL, outR};
         float targetGain = dbToGain(get(kVolume));
 #ifdef DTTRACK_TEST_INVERT
@@ -144,17 +204,39 @@ private:
 
     static constexpr char kUid[5] = "SnVB";
 
-    // NoteRouter's sink: the instance's MIDI port (none: notes go nowhere).
+    // NoteRouter's and the controls' sink: the instance's MIDI port (none: nothing goes out).
     struct PortSink
     {
         dtb::midi::Port* port;
         bool on(int ch, int n, int v) { return port && port->noteOn(ch, n, v); }
         bool off(int ch, int n) { return port && port->noteOff(ch, n); }
+        bool cc(int ch, int c, int v) { return port && port->cc(ch, c, v); }
     };
+
+    static mpc::Param ccParam(const dtb::cc::Def& d)
+    {
+        using dtb::cc::Kind;
+        switch (d.kind)
+        {
+            case Kind::Switch: return mpc::boolParam(d.id, d.name, d.def != 0);
+            case Kind::Dest:
+                return mpc::choiceParam(d.id, d.name, std::vector<std::string>(dtb::cc::kDestNames, dtb::cc::kDestNames + dtb::cc::kDestCount), d.def);
+            case Kind::Wave:
+                return mpc::choiceParam(d.id, d.name, std::vector<std::string>(dtb::cc::kWaveNames, dtb::cc::kWaveNames + dtb::cc::kWaveCount), d.def);
+            default: return mpc::intParam(d.id, d.name, 0, dtb::cc::maxValue(d), d.def);
+        }
+    }
+
+    void ccValues(int* v) const
+    {
+        for (int i = 0; i < dtb::cc::kCount; ++i) v[i] = getInt(kFirstCc + i);
+    }
 
     dtb::InstanceStats* slot_ = nullptr;
     dtb::midi::Port* midi_ = nullptr;   // nullptr: all MIDI ports taken (32 instances)
     dtb::NoteRouter notes_;
+    dtb::cc::Sender sender_;
+    bool notifyPending_[dtb::cc::kCount] = {};   // set from the Digitakt, not yet told to the MPC
     dtb::StreamReader reader_;
     float gain_ = 1.0f;
 };
