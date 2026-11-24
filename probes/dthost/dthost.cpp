@@ -6,7 +6,7 @@
 //   sources: comma-separated Source indices (0 = Main, 1..16 = Track 1..16), one instance each
 //   block:   frames per process call at 44.1 kHz (default 256)
 //
-// Writes a 44.1 kHz float WAV with 2 channels per instance and prints process() timing.
+// Writes a 44.1 kHz float WAV with all output channels of every instance and prints process() timing.
 
 #include <dlfcn.h>
 #include <pthread.h>
@@ -74,9 +74,13 @@ int main(int argc, char** argv)
     }
 
     const size_t total = (size_t) (seconds * sr);
-    std::vector<float> rec(total * 2 * n, 0.0f);
-    std::vector<float> l(block), r(block);
-    float* outs[2] = {l.data(), r.data()};
+    int ch = 0;
+    std::vector<int> firstCh;
+    for (AEffect* e : fx) { firstCh.push_back(ch); ch += e->numOutputs; }
+    std::vector<float> rec(total * ch, 0.0f);
+    std::vector<std::vector<float>> bufs(ch, std::vector<float>(block));
+    std::vector<float*> outs(ch);
+    for (int c = 0; c < ch; ++c) outs[c] = bufs[c].data();
 
     sched_param sp{};
     sp.sched_priority = 19;   // below the MPC's audio threads (20)
@@ -98,14 +102,11 @@ int main(int argc, char** argv)
         if (t0 > next + period) late++;
         for (int i = 0; i < n; ++i)
         {
-            memset(l.data(), 0, sizeof(float) * block);
-            memset(r.data(), 0, sizeof(float) * block);
-            fx[i]->processReplacing(fx[i], nullptr, outs, frames);
-            for (int k = 0; k < frames; ++k)
-            {
-                rec[(done + k) * 2 * n + 2 * i] = l[k];
-                rec[(done + k) * 2 * n + 2 * i + 1] = r[k];
-            }
+            const int c0 = firstCh[i], nc = fx[i]->numOutputs;
+            for (int c = 0; c < nc; ++c) memset(outs[c0 + c], 0, sizeof(float) * block);
+            fx[i]->processReplacing(fx[i], nullptr, &outs[c0], frames);
+            for (int c = 0; c < nc; ++c)
+                for (int k = 0; k < frames; ++k) rec[(done + k) * ch + c0 + c] = outs[c0 + c][k];
         }
         const double dt = nowS() - t0;
         sum += dt;
@@ -116,7 +117,8 @@ int main(int argc, char** argv)
     printf("%zu cycles of %d frames, %d instance(s): process avg %.3f ms, worst %.3f ms (period %.3f ms), late wakeups %zu\n",
            cycles, block, n, 1e3 * sum / cycles, 1e3 * worst, 1e3 * period, late);
 
-    FILE* st = fopen("/tmp/dttrack-status.txt", "r");
+    const char* statusPath = getenv("DTHOST_STATUS") ? getenv("DTHOST_STATUS") : "/tmp/dttrack-status.txt";
+    FILE* st = fopen(statusPath, "r");
     if (st)
     {
         char line[512];
@@ -132,10 +134,9 @@ int main(int argc, char** argv)
 
     FILE* f = fopen(out, "wb");
     if (!f) { fprintf(stderr, "cannot write %s\n", out); return 1; }
-    const uint16_t ch = (uint16_t) (2 * n);
     const uint32_t data = (uint32_t) (rec.size() * 4);
     fwrite("RIFF", 1, 4, f); put32(f, 36 + data); fwrite("WAVEfmt ", 1, 8, f);
-    put32(f, 16); put16(f, 3); put16(f, ch); put32(f, 44100); put32(f, 44100 * ch * 4);
+    put32(f, 16); put16(f, 3); put16(f, (uint16_t) ch); put32(f, 44100); put32(f, 44100 * ch * 4);
     put16(f, (uint16_t) (ch * 4)); put16(f, 32); fwrite("data", 1, 4, f); put32(f, data);
     fwrite(rec.data(), 4, rec.size(), f);
     fclose(f);

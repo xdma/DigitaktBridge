@@ -180,3 +180,20 @@ send), MPC block size 128:
 - The margin is tight; a larger default Extra (4–5 ms) or an adaptive target would remove the rare underruns.
 - Not tested: unplugging the Digitakt while the MPC plays, project save/reload, more than 3 instances, MIDI
   traffic over the same cable during streaming.
+
+## Step 5: one plugin with several output pairs (DT Multi probe, 2026-11-24)
+
+Probe: `plugins/DTMulti/` (shares the DT Track sources by symlink; one `StreamReader` from `reader.h` reads
+both pairs, so they are sample-aligned). Outputs 1-2 = Source A, 3-4 = Source B; `numOutputs` 4.
+
+- The MPC loads it and passes 4 output buffers (the plugin writes outputs 3-4 and does not crash). Outputs 1-2
+  are heard.
+- **Outputs 3-4 cannot be reached in MPC OS 3.10.1 on the Live III.** Checked on the device's screen: the
+  plugin track has one mixer strip with AUDIO OUT "Out 1,2"; Track Settings has no audio routing; Mixer Config
+  has nothing about plugin outputs; an Audio track's AUDIO IN lists only the physical and USB inputs; Add Track
+  offers Audio, Drum, Plugin, Keygroup, MIDI, CV, with no submix or return type. The SDK's "routable as stereo
+  pairs" (host-contract.md, dsp-cookbook.md §10) is not reflected in this OS's user interface.
+- Decision: keep one DT Track instance per Digitakt track. The per-instance cost is small (about 0.3 % of one
+  core each), so 16 instances stay cheap.
+- Do not load DT Track and DT Multi together: each has its own USB connection and only one can own the
+  Digitakt. Each writes its own status file (`/tmp/dttrack-status.txt`, `/tmp/dtmulti-status.txt`).

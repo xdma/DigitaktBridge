@@ -3,6 +3,7 @@
 // Licence: GPL-3.0-or-later (the plugin includes Overwitch's GPL headers).
 
 #include "bridge.h"
+#include "plugin_id.h"   // each plugin project has its own
 
 #include <cmath>
 #include <cstdio>
@@ -84,7 +85,7 @@ namespace {
 constexpr int kMaxSlots = 32;
 constexpr int kEnginePriority = 14;          // engine thread runs at +1 = 15: below the MPC audio
                                              // threads (RR 20), above its MIDI threads (RR 10)
-const char* kStatusPath = "/tmp/dttrack-status.txt";
+const char* kStatusPath = DTB_STATUS_PATH;   // per plugin, from plugin_id.h
 
 std::mutex g_life;             // UI-thread lifetime only
 int g_refs = 0;

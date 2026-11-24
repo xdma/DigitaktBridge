@@ -1,0 +1,17 @@
+{
+  "name": "DT Multi",
+  "manufacturer": "Shostak",
+  "version": "1.0.0",
+  "format": "vst2",
+  "kind": "instrument",
+  "uid": "DtMx",
+  "numInputs": 0,
+  "numOutputs": 4,
+  "category": "Synth",
+  "file32": "VST/dt-multi-arm32.so",
+  "file64": "VST/dt-multi-arm64.so",
+  "description": "DT Multi (probe): two Digitakt II tracks on separate output pairs.",
+  "author": "Shostak",
+  "url": "",
+  "license": "GPL-3.0-or-later"
+}
