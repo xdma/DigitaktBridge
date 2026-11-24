@@ -15,14 +15,18 @@
 //   Volume   output gain (dB). Parameter 0, so the MPC's load-time nudge is harmless.
 //   Source   which Overbridge pair to play: Main, Track 1-16, Delay, Reverb, Chorus, Input.
 //   Extra    safety latency on top of the automatic minimum (ms). Raise it if you hear clicks.
+//   Transpose  semitones added to notes from the MPC track (60 = the sample's own pitch).
 //
 // Starts, resyncs and Source changes fade or crossfade over 5 ms (reader.h).
-// MIDI is ignored. Licence: GPL-3.0-or-later (uses Overwitch).
+// MIDI: notes from the MPC track play the Digitakt track (channel = track number,
+// shifted by Transpose), sent straight to the Digitakt over USB MIDI (midi.h, notes.h).
+// Licence: GPL-3.0-or-later (uses Overwitch).
 
 #include "mpc_plugin.h"
 #include "bridge.h"
 #include "reader.h"
 #include "midi.h"
+#include "notes.h"
 
 #include <cmath>
 
@@ -33,6 +37,7 @@ enum ParamIndex
     kVolume = 0,
     kSource,
     kExtra,
+    kTranspose,
 #ifdef DTTRACK_TEST_INVERT
     kInvert,   // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -55,12 +60,13 @@ public:
         for (int i = 0; i < dtb::kNumSources; ++i) sources.push_back(dtb::sourceName(i));
         addParam(mpc::choiceParam("source", "Source", sources, 1));
         addParam(mpc::floatParam("extra", "Extra", 0.0f, 20.0f, kDefaultExtraMs, "ms", 1));
+        addParam(mpc::intParam("transpose", "Transpose", -36, 36, 0, "st"));
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
 
-        addProgram("Track 1", {0, 1, kDefaultExtraMs});
-        addProgram("Main", {0, 0, kDefaultExtraMs});
+        addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});
+        addProgram("Main", {0, 0, kDefaultExtraMs, 0});
 
         slot_ = dtb::acquire();
         midi_ = dtb::midi::acquire();
@@ -68,6 +74,8 @@ public:
 
     ~DTTrack() override
     {
+        PortSink sink{midi_};
+        notes_.allOff(sink);   // (the host no longer processes: this thread may use the port)
         dtb::midi::release(midi_);
         dtb::release(slot_);
     }
@@ -100,6 +108,17 @@ public:
             slot_->blockFrames.store(n, std::memory_order_relaxed);
         }
 
+        // Notes from the MPC track to the Digitakt track this instance plays.
+        const int channel = source >= 1 && source <= 16 ? source - 1 : -1;
+        if (midi_) midi_->setChannel(channel);
+        PortSink sink{midi_};
+        notes_.update(channel, getInt(kTranspose), ctx.transport.valid && ctx.transport.playing, sink);
+        for (int i = 0; i < ctx.numMidiEvents; ++i)
+        {
+            const mpc::MidiEvent& e = ctx.midi[i];
+            notes_.event(e.data[0], e.data[1], e.data[2], sink);
+        }
+
         float* outs[2] = {outL, outR};
         float targetGain = dbToGain(get(kVolume));
 #ifdef DTTRACK_TEST_INVERT
@@ -125,8 +144,17 @@ private:
 
     static constexpr char kUid[5] = "SnVB";
 
+    // NoteRouter's sink: the instance's MIDI port (none: notes go nowhere).
+    struct PortSink
+    {
+        dtb::midi::Port* port;
+        bool on(int ch, int n, int v) { return port && port->noteOn(ch, n, v); }
+        bool off(int ch, int n) { return port && port->noteOff(ch, n); }
+    };
+
     dtb::InstanceStats* slot_ = nullptr;
     dtb::midi::Port* midi_ = nullptr;   // nullptr: all MIDI ports taken (32 instances)
+    dtb::NoteRouter notes_;
     dtb::StreamReader reader_;
     float gain_ = 1.0f;
 };

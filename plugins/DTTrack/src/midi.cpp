@@ -61,6 +61,7 @@ void Worker::start()
                 pollOnce();
                 clock_.sleepMs(api_.ok ? kPollMs : 100);
             }
+            drainOut();   // the last instance's note-offs still go out
             closeSeq(clock_.nowMs());
         });
     }
