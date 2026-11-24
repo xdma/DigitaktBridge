@@ -173,6 +173,19 @@ public:
             slot_->samplePos.store(ctx.transport.samplePos, std::memory_order_relaxed);
             slot_->blocks.fetch_add(1, std::memory_order_relaxed);
             slot_->blockFrames.store(n, std::memory_order_relaxed);
+            // Learning: does the MPC give one nanoSeconds per host cycle? That would be a true
+            // cycle id for the shared timeline (timeline.h). Only logged for now.
+            if (host_ && effect_)
+            {
+                const VstIntPtr r = host_(effect_, audioMasterGetTime, 0, kVstNanosValid, nullptr, 0.0f);
+                if (r)
+                {
+                    const VstTimeInfo* ti = reinterpret_cast<const VstTimeInfo*>(r);
+                    slot_->hostNanos.store(ti->nanoSeconds, std::memory_order_relaxed);
+                    slot_->hostFlags.store(ti->flags, std::memory_order_relaxed);
+                }
+                slot_->callTime.store(dtb::nowSeconds(), std::memory_order_relaxed);
+            }
         }
 
         // Notes from the MPC track to the Digitakt track this instance plays.

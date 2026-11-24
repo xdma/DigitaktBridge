@@ -64,6 +64,9 @@ struct InstanceStats
     std::atomic<uint32_t> resyncs{0};
     std::atomic<uint32_t> underruns{0};
     std::atomic<double>   samplePos{0};   // host transport samplePos, to learn how it behaves
+    std::atomic<double>   hostNanos{0};   // VstTimeInfo.nanoSeconds (asked with kVstNanosValid) ...
+    std::atomic<int>      hostFlags{0};   // ... and its flags: is it one value per host cycle?
+    std::atomic<double>   callTime{0};    // nowSeconds() at the same call
     std::atomic<uint32_t> blocks{0};
     std::atomic<int>      blockFrames{0};
 };

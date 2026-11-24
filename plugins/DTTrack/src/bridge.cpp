@@ -207,9 +207,10 @@ void writeStatus(double& lastT, uint64_t& lastW)
         InstanceStats& s = g_slots[i];
         if (!s.used.load()) continue;
         fprintf(f, "inst %d source %s lag %.1f target %.1f ratio %.6f resyncs %u underruns %u blocks %u "
-                   "block_frames %d samplePos %.0f\n",
+                   "block_frames %d samplePos %.0f host_nanos %.0f host_flags 0x%x call_time %.6f\n",
                 i, sourceName(s.source.load()), s.lagFrames.load(), s.targetFrames.load(), s.ratio.load(),
-                s.resyncs.load(), s.underruns.load(), s.blocks.load(), s.blockFrames.load(), s.samplePos.load());
+                s.resyncs.load(), s.underruns.load(), s.blocks.load(), s.blockFrames.load(), s.samplePos.load(),
+                s.hostNanos.load(), s.hostFlags.load(), s.callTime.load());
     }
     fclose(f);
     rename(tmp, kStatusPath);

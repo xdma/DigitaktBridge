@@ -32,6 +32,7 @@ public:
     void reset()
     {
         playing_ = false;
+        cursor_ = TimelineCursor();
         fade_ = 0.0f;
         xLeft_ = 0;
         for (int& s : prevSources_) s = -1;
@@ -72,7 +73,7 @@ public:
         const uint64_t w = written();
         const double streamNow = model_.frames + model_.rate * (now - model_.time);
         TimelineStep st;
-        if (!tl.step(n, now, streamNow, sharedTarget(own), model_.rate / kHostRate,
+        if (!tl.step(cursor_, n, now, streamNow, sharedTarget(own), model_.rate / kHostRate,
                      (double) w - (kRingFrames - 64), (double) w, st))
         {
             if (!playing_) { silent(); return false; }
@@ -85,6 +86,7 @@ public:
 
         // Continuity with what this instance played last block.
         const bool continuous = playing_ && std::fabs(st.pos - nextPos_) < 1.0;
+        continuousBlocks_ = continuous ? continuousBlocks_ + 1 : 0;
         if (playing_ && !continuous && fade_ > 0.0f)
             startCrossfade(nextPos_, prevSources_, pairs);   // the read position moved under us
         else if (!playing_)
@@ -158,6 +160,9 @@ public:
         return true;
     }
 
+    // Blocks in a row that continued exactly where the previous one ended (tests, status).
+    int debugContinuousBlocks() const { return continuousBlocks_; }
+
 private:
     static constexpr double kHostRate = 44100.0;
 
@@ -205,13 +210,16 @@ private:
     // Nothing played this block: the next audible block starts with a fade-in.
     void silent()
     {
+        cursor_.steady = false;
         playing_ = false;
         fade_ = 0.0f;
         xLeft_ = 0;
     }
 
     int maxBlock_ = 512;
+    int continuousBlocks_ = 0;
     Model model_;             // the last good write-position model
+    TimelineCursor cursor_;
     bool playing_ = false;    // the last block played audio ...
     double nextPos_ = 0.0;    // ... and this is where it would continue ...
     double lastRatio_ = 0.0;  // ... at this ratio

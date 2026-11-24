@@ -9,6 +9,10 @@ Usage (from the repository root, after one build so build/params.json exists):
 
 Re-run it whenever ui.json or the parameter list changes, then build again.
 
+For the null-test build (build.py --define DTTRACK_TEST_INVERT=1), which has an extra Invert
+parameter, put an Invert switch on MAIN straight into that build's output, leaving skins/ alone:
+    python3 tools/make_skin.py --into-build
+
 TUI.json is patched as text: it carries duplicate "version" keys that Python's json module
 would drop on a round trip.
 """
@@ -60,6 +64,7 @@ def label(index, name, bounds, colour, height):
 
 
 def main():
+    into_build = "--into-build" in sys.argv[1:]
     params_json = os.path.join(PLUGIN, "build", "params.json")
     if not os.path.isfile(params_json):
         sys.exit("build/params.json missing: build the plugin once first")
@@ -70,11 +75,20 @@ def main():
         if name not in index:
             sys.exit("no parameter named %r in params.json" % name)
 
+    ui = json.load(open(os.path.join(PLUGIN, "ui.json")))
+    if "Invert" in index:   # the test build: an Invert switch on MAIN
+        if not into_build:
+            sys.exit("params.json is from the DTTRACK_TEST_INVERT build: use --into-build (skins/ is for the normal build)")
+        ui["pages"][0]["controls"].append({"param": "Invert", "widget": "switch"})
     out = tempfile.mkdtemp(prefix="dttrack-skin-")
-    subprocess.check_call([sys.executable, GEN_UI, "--params", params_json, "--ui", os.path.join(PLUGIN, "ui.json"),
-                           "--out", out, "--kit-cache", os.path.join(PLUGIN, "build")])
+    ui_path = os.path.join(out, "ui.json")
+    json.dump(ui, open(ui_path, "w"))
+    gen_out = os.path.join(out, "skins")
+    subprocess.check_call([sys.executable, GEN_UI, "--params", params_json, "--ui", ui_path,
+                           "--out", gen_out, "--kit-cache", os.path.join(PLUGIN, "build")])
+    tui_path_dir = gen_out
 
-    tui_path = os.path.join(out, "TUI.json")
+    tui_path = os.path.join(tui_path_dir, "TUI.json")
     text = open(tui_path).read()
     at = text.find('"tabName": "MAIN"')
     if at < 0:
@@ -88,10 +102,13 @@ def main():
     text = text[:at] + insert + text[at:]
     open(tui_path, "w").write(text)
 
-    dest = os.path.join(PLUGIN, "skins")
+    if into_build:
+        dest = os.path.join(PLUGIN, "build", "Shostak - VST - DT Track", "Plugin Skins")
+    else:
+        dest = os.path.join(PLUGIN, "skins")
     if os.path.isdir(dest):
         shutil.rmtree(dest)
-    shutil.copytree(out, dest)
+    shutil.copytree(gen_out, dest)
     shutil.rmtree(out)
     print("wrote", os.path.relpath(dest, ROOT))
 

@@ -69,7 +69,9 @@ depends on the filter type and the machine (for example Feedback on the comb fil
 - Latency: about 9.5 ms to the plugin at block size 128 (more at bigger MPC block sizes), plus the MPC's output.
   A pad played on the MPC is heard with that delay plus the USB MIDI trip (a few ms).
 - CPU: about 8 % of one core for the USB thread, whatever the number of instances; each instance is negligible.
-- Instances are sample-aligned (one shared read timeline). Checked on the Mac; on the MPC see `probes/null_test.py`.
+- Instances share one read timeline so they stay sample-aligned. Checked on the Mac only. Known weak spot: an
+  instance added while it runs earlier in the host cycle than the ones already playing may stay one block
+  (about 3 ms) behind; re-adding it fixes it. Only matters when summing correlated sources (Main plus a track).
 - Not checked on the hardware yet (2026-11-25): MIDI to the Digitakt, every CC number, the encoder follow, the text
   lines. See `../../docs/MORNING-2026-11-25.md`.
 - Not done: sending audio to the Digitakt, other Overbridge devices.

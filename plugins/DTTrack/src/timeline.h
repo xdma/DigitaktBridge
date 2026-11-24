@@ -2,17 +2,12 @@
 // DT Track instances read the same stream frame at the same host sample.
 //
 // The MPC gives plugins no usable host clock (ctx.transport.samplePos is always 0),
-// but every instance processes every host cycle once, all within that cycle's slice of
-// time, and the host's cycles come one block period apart. So each entry of the
-// timeline belongs to one host cycle: the first instance to run in a cycle computes it
-// ("in this cycle, read from stream frame pos, advancing by ratio per host frame",
-// steering toward "stream now - target"); the others in the same cycle copy it. Which
-// cycle a call belongs to is read from the time since the newest entry: well under a
-// block period means the same cycle (another instance ran earlier in it), about a block
-// or more means a new one. Nothing is counted per instance, so an instance that misses a
-// block, joins late or runs late in the cycle (after a heavy effect chain) needs no
-// bookkeeping. Positions are pos + i * ratio, never accumulated, so every instance gets
-// bit-identical read positions.
+// but every instance processes every host cycle once. So each entry of the timeline
+// belongs to one host cycle: the first instance to run in a cycle computes it ("in this
+// cycle, read from stream frame pos, advancing by ratio per host frame", steering toward
+// "stream now - target"); the others in the same cycle copy it. See step() for how a
+// call finds its cycle. Positions are pos + i * ratio, never accumulated, so every
+// instance gets bit-identical read positions.
 //
 // Thread safety: instances may run on different audio threads at once. The shared
 // state is guarded by a spin lock held for a few arithmetic operations; a caller that
@@ -25,11 +20,19 @@
 
 namespace dtb {
 
+// What one reader remembers about the timeline between its blocks.
+struct TimelineCursor
+{
+    bool steady = false;     // lastSerial is the entry this reader used last block
+    uint64_t lastSerial = 0;
+};
+
 struct TimelineStep
 {
     double pos = 0;     // stream frame at the block's first host frame
     double ratio = 0;   // stream frames per host frame
     double time = 0;    // when the entry was computed (seconds)
+    uint64_t serial = 0;   // entries are numbered, one per host cycle
     bool jumped = false;   // this entry restarted the timeline (resync)
 };
 
@@ -42,27 +45,50 @@ public:
     static constexpr double kHostRate = 44100.0;
     static constexpr int kSpins = 4096;
 
-    // The read position for this call. streamNow: where the stream is now (modelled
-    // frames), target: the latency to keep (stream frames), nominal = stream rate / host
-    // rate, readableFrom/To: the range of stream frames that can be read right now.
+    // The read position for this call. cursor: this reader's memory of the timeline.
+    // streamNow: where the stream is now (modelled frames), target: the latency to keep
+    // (stream frames), nominal = stream rate / host rate, readableFrom/To: the range of
+    // stream frames that can be read right now.
     // False: the lock was busy (the caller continues from its own last block).
-    bool step(int n, double now, double streamNow, double target, double nominal, double readableFrom,
-              double readableTo, TimelineStep& out)
+    //
+    // Which host cycle a call belongs to:
+    //   - steady (this reader used the newest entry or the one before it last block): if it
+    //     used the newest, nobody ran since, so this is a new cycle; if exactly one entry is
+    //     new, another reader made it earlier in this cycle: copy it. No clock involved, so
+    //     uneven call spacing does not matter.
+    //   - otherwise (joining, or several entries unseen: this reader missed blocks): by time
+    //     since the newest entry, under kSameCycle block periods = that entry's cycle. This
+    //     guess is wrong for a reader that joins while running earlier in the cycle than
+    //     the reader making the entries, by more than (1 - kSameCycle) of a block: it then
+    //     stays one block behind (an MPC null test in both add orders shows it).
+    bool step(TimelineCursor& cursor, int n, double now, double streamNow, double target, double nominal,
+              double readableFrom, double readableTo, TimelineStep& out)
     {
         Lock l(lock_);
-        if (!l.held) return false;
+        if (!l.held)
+        {
+            cursor.steady = false;
+            return false;
+        }
         const double blockSeconds = n / kHostRate;
         const double desired = streamNow - target;
         int cycles = 0;   // host cycles since the newest entry; 0: this call shares its cycle
         if (valid_)
         {
-            const double gap = (now - latest_.time) / blockSeconds;
-            if (gap < kSameCycle)
+            if (cursor.steady && latest_.serial == cursor.lastSerial) cycles = 1;
+            else if (cursor.steady && latest_.serial == cursor.lastSerial + 1) cycles = 0;
+            else
+            {
+                const double gap = (now - latest_.time) / blockSeconds;
+                cycles = gap < kSameCycle ? 0 : gap < 1.5 ? 1 : (int) std::lround(gap);
+            }
+            if (cycles == 0)
             {
                 out = latest_;
+                cursor.steady = true;
+                cursor.lastSerial = out.serial;
                 return true;
             }
-            cycles = gap < 1.5 ? 1 : (int) std::lround(gap);
         }
 
         TimelineStep e;
@@ -90,10 +116,13 @@ public:
         e.pos = pos;
         e.ratio = ratio;
         e.jumped = jump;
+        e.serial = latest_.serial + 1;
         latest_ = e;
         latestN_ = n;
         valid_ = true;
         out = e;
+        cursor.steady = true;
+        cursor.lastSerial = e.serial;
         return true;
     }
 

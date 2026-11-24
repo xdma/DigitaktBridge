@@ -368,6 +368,33 @@ void testModelReadFailureLocal()
           "one instance's failed model read disturbs nobody");
 }
 
+
+void testUnevenCallSpacing()
+{
+    reset();
+    fillNoise();
+    Rig a, b;
+    for (int i = 0; i < 20; ++i) { advance(); a.play(1); b.play(1); }
+    const uint32_t ra = a.slot.resyncs.load();
+    // The host catches up: this cycle's calls come only 0.8 block after the last ones,
+    // the next ones 1.2 blocks later.
+    const double dt = kBlock / 44100.0;
+    bool same = true;
+    for (int i = 0; i < 20; ++i)
+    {
+        const double step = (i % 2 == 0) ? 0.8 * dt : 1.2 * dt;
+        g_now += step;
+        g_modelFrames += step * dtb::kStreamRate;
+        g_written = (uint64_t) g_modelFrames;
+        a.play(1);
+        b.play(1);
+        if (!sameLastBlock(a, b)) same = false;
+    }
+    check(same && a.slot.resyncs.load() == ra, "uneven call spacing: no repeated or skipped blocks, still aligned");
+    // Continuity: each block starts where the last one ended (no crossfade was needed).
+    check(a.reader.debugContinuousBlocks() >= 20, "uneven call spacing: every block continues the last");
+}
+
 } // namespace
 
 int main()
@@ -384,6 +411,7 @@ int main()
     testLateInCycle();
     testTargetChangeJumps();
     testModelReadFailureLocal();
+    testUnevenCallSpacing();
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }
