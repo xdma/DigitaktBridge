@@ -32,7 +32,6 @@ public:
     void reset()
     {
         playing_ = false;
-        joined_ = false;
         fade_ = 0.0f;
         xLeft_ = 0;
         for (int& s : prevSources_) s = -1;
@@ -55,41 +54,33 @@ public:
         const double own = targetFrames(extraMs);
         if (slot) slot->targetFrames.store((float) own, std::memory_order_relaxed);
 
-        Model m;
         const float* ring = dtb::ring();
         Timeline& tl = timeline();
-        if (state() != kStreaming || !ring || !model(m))
+        if (state() != kStreaming || !ring)
         {
             tl.invalidate();
+            model_ = Model();   // (a reconnect starts a new model: never reuse the old one)
             silent();
             return false;
         }
+        Model m;
+        if (model(m)) model_ = m;   // (a read that lost to the writer: the last good model will do)
+        else if (model_.rate <= 0.0) { silent(); return false; }
 
         // This block's place on the shared timeline.
         const double now = nowSeconds();
-        const double blockSeconds = n / kHostRate;
-        if (!joined_)
-        {
-            cycle_ = tl.join(now, blockSeconds);
-            joined_ = true;
-            offCycles_ = 0;
-        }
-        else
-            ++cycle_;
         const uint64_t w = written();
-        const double desired = m.frames + m.rate * (now - m.time) - sharedTarget(own);
+        const double streamNow = model_.frames + model_.rate * (now - model_.time);
         TimelineStep st;
-        if (!tl.step(cycle_, n, now, desired, m.rate / kHostRate,
+        if (!tl.step(n, now, streamNow, sharedTarget(own), model_.rate / kHostRate,
                      (double) w - (kRingFrames - 64), (double) w, st))
         {
-            joined_ = false;   // too far behind the others: join again next block
-            silent();
-            return false;
+            if (!playing_) { silent(); return false; }
+            st.pos = nextPos_;          // lock busy: carry on from our own last block
+            st.ratio = lastRatio_;
+            st.time = now;
+            st.jumped = false;
         }
-        // Computed by another instance at a very different time: we count cycles wrong
-        // (a missed block, or a bad guess at join). Three in a row: join again.
-        offCycles_ = std::fabs(now - st.time) > 0.75 * blockSeconds ? offCycles_ + 1 : 0;
-        if (offCycles_ >= 3) joined_ = false;
         if (st.jumped && slot) slot->resyncs.fetch_add(1, std::memory_order_relaxed);
 
         // Continuity with what this instance played last block.
@@ -156,6 +147,7 @@ public:
             }
         }
         nextPos_ = st.pos + n * ratio;
+        lastRatio_ = ratio;
         playing_ = true;
 
         if (slot)
@@ -219,11 +211,10 @@ private:
     }
 
     int maxBlock_ = 512;
-    bool joined_ = false;     // cycle_ is this instance's place on the shared timeline
-    uint64_t cycle_ = 0;
-    int offCycles_ = 0;       // blocks in a row whose entry was computed far from our call time
+    Model model_;             // the last good write-position model
     bool playing_ = false;    // the last block played audio ...
-    double nextPos_ = 0.0;    // ... and this is where it would continue
+    double nextPos_ = 0.0;    // ... and this is where it would continue ...
+    double lastRatio_ = 0.0;  // ... at this ratio
     float fade_ = 0.0f;                // fade-in envelope, 0..1
     int prevSources_[kMaxPairs] = {};  // the pairs played last block (-1: none yet)
     int xSources_[kMaxPairs] = {};     // crossfade: the old pairs ...

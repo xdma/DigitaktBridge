@@ -92,6 +92,14 @@ int main()
     s.process(v, 3, kBlock, sink);   // Source changed in the same block
     blocks(s, v, 3, sink, 400);
     check(sink.got.empty(), "a Source change sends nothing (the new track keeps its sound)");
+    s.process(v, 4, kBlock, sink);   // another switch ...
+    v[freq] = 7;
+    s.process(v, 4, kBlock, sink);   // ... and a quick turn right after it
+    check(sink.got.size() == 1 && sink.got[0].ch == 4 && sink.got[0].v == 7, "a turn right after a Source change reaches the new track");
+    sink.got.clear();
+    v[freq] = 5;
+    blocks(s, v, 3, sink, 400);
+    sink.got.clear();
 
     v[freq] = 6;
     blocks(s, v, -1, sink, 1);

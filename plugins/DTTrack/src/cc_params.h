@@ -6,8 +6,9 @@
 //
 // When a value goes out (Dima's rule, 2026-11-25): only when it changes after load. The
 // current values become the baseline, without sending, after construction, state or
-// program load, prepare, a Source change and for kQuietFrames after any of those (the MPC
-// writes loaded values again shortly after a project load). A value that differs from
+// program load and prepare, and for kQuietFrames after those (the MPC writes loaded values
+// again shortly after a project load); and on a Source change (no quiet time then: a turn
+// right after the switch must reach the new track). A value that differs from
 // its baseline is sent and becomes the baseline; at most every kMinFrames per control, the
 // newest value winning. Values the Digitakt sends (its encoders) become value and baseline
 // both, so they are not sent back; and for kGuardFrames after DT Track sent a control, what
@@ -151,7 +152,7 @@ public:
     // After construction, state/program load, prepare: take values as the baseline, quietly.
     void rebaseline(const int* values)
     {
-        for (int i = 0; i < kCount; ++i) baseline_[i] = values[i];
+        takeBaseline(values);
         quiet_ = kQuietFrames;
     }
 
@@ -163,7 +164,7 @@ public:
         if (channel != channel_)
         {
             channel_ = channel;
-            rebaseline(values);   // a new target: its sound is whatever it is, send nothing
+            takeBaseline(values);   // a new target keeps its sound; turns from now on go out at once
         }
         if (quiet_ > 0 || channel < 0)
         {
@@ -201,6 +202,11 @@ public:
     }
 
 private:
+    void takeBaseline(const int* values)
+    {
+        for (int i = 0; i < kCount; ++i) baseline_[i] = values[i];
+    }
+
     int baseline_[kCount] = {};
     int64_t lastSent_[kCount] = {};
     int64_t now_ = 1 << 20;   // (so the guard and rate limit start open)

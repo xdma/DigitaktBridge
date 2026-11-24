@@ -341,6 +341,9 @@ InstanceStats* acquire()
     {
         if (!s.used.load())
         {
+            s.targetFrames = 0;   // (sharedTarget() must not see the last owner's latency)
+            s.lagFrames = 0;
+            s.ratio = 0;
             s.used.store(1);
             s.resyncs = 0;
             s.underruns = 0;

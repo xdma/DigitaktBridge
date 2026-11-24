@@ -36,7 +36,13 @@ namespace dtb {
 State state() { return g_streaming ? kStreaming : kSearching; }
 const float* ring() { return g_ring.data(); }
 uint64_t written() { return g_written; }
-bool model(Model& m) { m.time = g_now; m.frames = g_modelFrames; m.rate = kStreamRate; return true; }
+int g_modelFails = 0;   // the next N model reads fail (lost to the writer)
+bool model(Model& m)
+{
+    if (g_modelFails > 0) { --g_modelFails; return false; }
+    m.time = g_now; m.frames = g_modelFrames; m.rate = kStreamRate;
+    return true;
+}
 double nowSeconds() { return g_now; }
 Timeline g_timeline;
 Timeline& timeline() { return g_timeline; }
@@ -72,6 +78,7 @@ struct Rig
     int blocks = 0;
 
     float extra = 4.0f;
+    dtb::InstanceStats slot;
     Rig() { reader.prepare(kBlock); }
 
     // One host block: the stream advances by a block's worth (plus `jump` model frames),
@@ -88,7 +95,7 @@ struct Rig
         float l[kBlock] = {}, r[kBlock] = {};
         float* outs[2] = {l, r};
         const float target = 1.0f;
-        const bool played = reader.process(nullptr, &source, 1, outs, kBlock, extra, &gain, &target);
+        const bool played = reader.process(&slot, &source, 1, outs, kBlock, extra, &gain, &target);
         out.insert(out.end(), l, l + kBlock);
         ++blocks;
         return played;
@@ -106,6 +113,7 @@ void reset()
 {
     dtb::g_timeline.invalidate();
     dtb::g_maxTarget = 0.0;
+    dtb::g_modelFails = 0;
     std::fill(g_ring.begin(), g_ring.end(), 0.0f);
     g_now = 100.0;
     g_modelFrames = 20000.0;
@@ -309,6 +317,57 @@ void testThreadsConcurrent()
     check(mismatches == 0, "alignment: 4 instances on 4 threads stay bit-identical");
 }
 
+
+void testLateInCycle()
+{
+    reset();
+    fillNoise();
+    Rig a, b;
+    // b runs 80 % of a block after a, every cycle (after a heavy effect chain).
+    const double late = 0.8 * kBlock / 44100.0;
+    bool same = true;
+    for (int i = 0; i < 60; ++i)
+    {
+        advance();
+        a.play(1);
+        g_now += late;
+        b.play(1);
+        g_now -= late;
+        if (i >= 3 && !sameLastBlock(a, b)) same = false;
+    }
+    check(same && b.slot.resyncs.load() <= 1, "alignment: an instance late in the cycle stays aligned, no rejoins");
+}
+
+void testTargetChangeJumps()
+{
+    reset();
+    fillNoise();
+    Rig a;
+    for (int i = 0; i < 40; ++i) a.block(1);
+    const uint32_t before = a.slot.resyncs.load();
+    dtb::g_maxTarget = a.reader.targetFrames(20.0f);   // another instance asks for Extra 20
+    for (int i = 0; i < 3; ++i) a.block(1);
+    const double nominal = dtb::kStreamRate / 44100.0;
+    check(a.slot.resyncs.load() == before + 1, "a larger shared Extra: one jump (crossfaded) ...");
+    check(std::fabs(a.slot.ratio.load() / nominal - 1.0) < 1e-4, "... and no long pitch bend after it");
+}
+
+void testModelReadFailureLocal()
+{
+    reset();
+    fillNoise();
+    Rig a, b;
+    for (int i = 0; i < 20; ++i) { advance(); a.play(1); b.play(1); }
+    const uint32_t ra = a.slot.resyncs.load(), rb = b.slot.resyncs.load();
+    advance();
+    dtb::g_modelFails = 1;   // a's read loses to the writer
+    a.play(1);
+    b.play(1);
+    for (int i = 0; i < 5; ++i) { advance(); a.play(1); b.play(1); }
+    check(a.slot.resyncs.load() == ra && b.slot.resyncs.load() == rb && sameLastBlock(a, b),
+          "one instance's failed model read disturbs nobody");
+}
+
 } // namespace
 
 int main()
@@ -322,6 +381,9 @@ int main()
     testDifferentExtraShareLatency();
     testMissedBlockRejoins();
     testThreadsConcurrent();
+    testLateInCycle();
+    testTargetChangeJumps();
+    testModelReadFailureLocal();
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }
