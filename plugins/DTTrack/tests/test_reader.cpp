@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -37,6 +38,10 @@ const float* ring() { return g_ring.data(); }
 uint64_t written() { return g_written; }
 bool model(Model& m) { m.time = g_now; m.frames = g_modelFrames; m.rate = kStreamRate; return true; }
 double nowSeconds() { return g_now; }
+Timeline g_timeline;
+Timeline& timeline() { return g_timeline; }
+double g_maxTarget = 0.0;   // what the other (fake) instances ask for
+double sharedTarget(double own) { return own > g_maxTarget ? own : g_maxTarget; }
 } // namespace dtb
 
 namespace {
@@ -50,6 +55,15 @@ void check(bool ok, const char* what)
     if (!ok) ++g_failures;
 }
 
+// A new host cycle: time and stream advance by one block.
+void advance(double jump = 0.0)
+{
+    const double dt = kBlock / 44100.0;
+    g_now += dt;
+    g_modelFrames += dt * dtb::kStreamRate + jump;
+    g_written = (uint64_t) g_modelFrames;
+}
+
 struct Rig
 {
     dtb::StreamReader reader;
@@ -57,20 +71,24 @@ struct Rig
     std::vector<float> out;   // every left sample produced, silent blocks included
     int blocks = 0;
 
+    float extra = 4.0f;
     Rig() { reader.prepare(kBlock); }
 
     // One host block: the stream advances by a block's worth (plus `jump` model frames),
     // with plenty written ahead of the read position.
     bool block(int source, double jump = 0.0)
     {
-        const double dt = kBlock / 44100.0;
-        g_now += dt;
-        g_modelFrames += dt * dtb::kStreamRate + jump;
-        g_written = (uint64_t) g_modelFrames;
+        advance(jump);
+        return play(source);
+    }
+
+    // This instance's process() within the current cycle.
+    bool play(int source)
+    {
         float l[kBlock] = {}, r[kBlock] = {};
         float* outs[2] = {l, r};
         const float target = 1.0f;
-        const bool played = reader.process(nullptr, &source, 1, outs, kBlock, 4.0f, &gain, &target);
+        const bool played = reader.process(nullptr, &source, 1, outs, kBlock, extra, &gain, &target);
         out.insert(out.end(), l, l + kBlock);
         ++blocks;
         return played;
@@ -86,6 +104,8 @@ float maxStep(const std::vector<float>& v, size_t from, size_t to)
 
 void reset()
 {
+    dtb::g_timeline.invalidate();
+    dtb::g_maxTarget = 0.0;
     std::fill(g_ring.begin(), g_ring.end(), 0.0f);
     g_now = 100.0;
     g_modelFrames = 20000.0;
@@ -156,6 +176,139 @@ void testUnderrunFadesBackIn()
     check(maxStep(rig.out, at, rig.out.size()) <= stepLimit, "recovery: fades back in");
 }
 
+
+// A signal that differs at every stream frame, so any misalignment shows.
+void fillNoise()
+{
+    fill(1, 0, dtb::kRingFrames, [](uint64_t f) {
+        uint32_t x = (uint32_t) (f * 2654435761u);
+        x ^= x >> 13;
+        return ((float) (x & 0xffff) / 32768.0f) - 1.0f;
+    });
+}
+
+// Last block of each rig, compared sample by sample.
+bool sameLastBlock(const Rig& a, const Rig& b)
+{
+    if (a.out.size() < kBlock || b.out.size() < kBlock) return false;
+    for (int i = 0; i < kBlock; ++i)
+        if (a.out[a.out.size() - kBlock + i] != b.out[b.out.size() - kBlock + i]) return false;
+    return true;
+}
+
+void testTwoInstancesAligned()
+{
+    reset();
+    fillNoise();
+    Rig a, b;
+    for (int i = 0; i < 10; ++i) { advance(); a.play(1); }
+    // b joins later, called 0.2 ms after a in the same cycle (sequential calls on one thread).
+    bool same = true;
+    for (int i = 0; i < 20; ++i)
+    {
+        advance();
+        a.play(1);
+        g_now += 0.0002;
+        b.play(1);
+        if (i >= 2 && !sameLastBlock(a, b)) same = false;
+    }
+    check(same, "alignment: a later instance reads bit-identical samples");
+}
+
+void testCalledBeforeTheOther()
+{
+    reset();
+    fillNoise();
+    Rig a, b;
+    for (int i = 0; i < 10; ++i) { advance(); a.play(1); }
+    // b runs first in each cycle (0.2 ms before a): it computes the cycle, a copies it.
+    bool same = true;
+    for (int i = 0; i < 20; ++i)
+    {
+        advance();
+        b.play(1);
+        g_now += 0.0002;
+        a.play(1);
+        if (i >= 2 && !sameLastBlock(a, b)) same = false;
+    }
+    check(same, "alignment: order of calls within a cycle does not matter");
+}
+
+void testDifferentExtraShareLatency()
+{
+    reset();
+    fillNoise();
+    Rig a, b;
+    a.extra = 2.0f;
+    b.extra = 10.0f;
+    dtb::g_maxTarget = b.reader.targetFrames(10.0f);   // what bridge.cpp's sharedTarget() would see
+    bool same = true;
+    for (int i = 0; i < 40; ++i)
+    {
+        advance();
+        a.play(1);
+        b.play(1);
+        if (i >= 30 && !sameLastBlock(a, b)) same = false;
+    }
+    check(same, "alignment: different Extra, both use the largest");
+}
+
+void testMissedBlockRejoins()
+{
+    reset();
+    fillNoise();
+    Rig a, b;
+    for (int i = 0; i < 10; ++i) { advance(); a.play(1); b.play(1); }
+    advance();
+    a.play(1);   // b is not called this cycle
+    bool same = false;
+    for (int i = 0; i < 10; ++i)
+    {
+        advance();
+        a.play(1);
+        b.play(1);
+        same = sameLastBlock(a, b);
+    }
+    check(same, "alignment: an instance that missed a block finds its cycle again");
+}
+
+void testThreadsConcurrent()
+{
+    reset();
+    fillNoise();
+    constexpr int kRigs = 4, kCycles = 300;
+    Rig rigs[kRigs];
+    std::atomic<int> arrived{0}, cycle{0};
+    std::atomic<bool> stop{false};
+    std::vector<std::thread> threads;
+    for (int r = 0; r < kRigs; ++r)
+        threads.emplace_back([&, r] {
+            int seen = 0;
+            while (!stop.load())
+            {
+                const int c = cycle.load();
+                if (c == seen) continue;
+                rigs[r].play(1);
+                seen = c;
+                arrived.fetch_add(1);
+            }
+        });
+    int mismatches = 0;
+    for (int c = 1; c <= kCycles; ++c)
+    {
+        advance();
+        arrived.store(0);
+        cycle.store(c);
+        while (arrived.load() < kRigs) {}
+        if (c > 5)
+            for (int r = 1; r < kRigs; ++r)
+                if (!sameLastBlock(rigs[0], rigs[r])) ++mismatches;
+    }
+    stop.store(true);
+    for (auto& t : threads) t.join();
+    check(mismatches == 0, "alignment: 4 instances on 4 threads stay bit-identical");
+}
+
 } // namespace
 
 int main()
@@ -164,6 +317,11 @@ int main()
     testSourceChangeCrossfades();
     testJumpCrossfades();
     testUnderrunFadesBackIn();
+    testTwoInstancesAligned();
+    testCalledBeforeTheOther();
+    testDifferentExtraShareLatency();
+    testMissedBlockRejoins();
+    testThreadsConcurrent();
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

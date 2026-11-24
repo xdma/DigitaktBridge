@@ -17,6 +17,8 @@
 #include <atomic>
 #include <cstdint>
 
+#include "timeline.h"
+
 namespace dtb {
 
 constexpr int kChannels   = 42;      // Digitakt II Overbridge outputs
@@ -77,5 +79,10 @@ const float* ring();                 // kRingFrames * kChannels floats, interlea
 uint64_t written();                  // total frames written (acquire load)
 bool model(Model& out);              // false if no model yet
 double nowSeconds();                 // CLOCK_MONOTONIC
+
+// The read timeline every instance follows (timeline.h), and the latency it keeps:
+// the largest targetFrames any instance asks for (its slot's), at least `own`.
+Timeline& timeline();
+double sharedTarget(double own);
 
 } // namespace dtb

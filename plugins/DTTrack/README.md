@@ -24,7 +24,9 @@ Starts, resyncs and Source changes fade or crossfade over 5 ms. MIDI is ignored.
   reconnect when the Digitakt reappears.
 - Latency: about 9.5 ms to the plugin at block size 128 (more at bigger MPC block sizes), plus the MPC's output.
 - CPU: about 8 % of one core for the USB thread, whatever the number of instances; each instance is negligible.
-- Not done: exact sample alignment between instances, sending audio to the Digitakt, other Overbridge devices.
+- Instances are sample-aligned: they share one read timeline and keep the largest Extra any of them asks for
+  (so changing Extra on one moves all). Checked on the Mac; to check on the MPC, see `probes/null_test.py`.
+- Not done: sending audio to the Digitakt, other Overbridge devices.
 
 Details and measurements: `../../docs/feasibility.md`.
 

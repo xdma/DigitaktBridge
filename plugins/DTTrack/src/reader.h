@@ -1,6 +1,8 @@
 // reader.h - reads one or more stereo pairs from the shared Overbridge ring and
-// resamples them 48 kHz -> 44.1 kHz with ONE read position, so all pairs read by
-// the same reader stay sample-aligned with each other.
+// resamples them 48 kHz -> 44.1 kHz. The read position comes from the process-wide
+// timeline (timeline.h), so every reader, in every instance, reads the same stream
+// frame at the same host sample: pairs are sample-aligned within and across instances.
+// The latency kept is the largest any instance asks for (its Extra).
 //
 // Clicks are avoided in three places:
 //   - starting from silence (first block, after an underrun): fade in over kFadeFrames;
@@ -29,7 +31,8 @@ public:
     void prepare(int maxBlock) { maxBlock_ = maxBlock > 0 ? maxBlock : 512; reset(); }
     void reset()
     {
-        synced_ = false;
+        playing_ = false;
+        joined_ = false;
         fade_ = 0.0f;
         xLeft_ = 0;
         for (int& s : prevSources_) s = -1;
@@ -49,50 +52,66 @@ public:
                  float extraMs, float* gains, const float* targetGains)
     {
         if (pairs > kMaxPairs) pairs = kMaxPairs;
-        const double target = targetFrames(extraMs);
-        if (slot) slot->targetFrames.store((float) target, std::memory_order_relaxed);
+        const double own = targetFrames(extraMs);
+        if (slot) slot->targetFrames.store((float) own, std::memory_order_relaxed);
 
         Model m;
         const float* ring = dtb::ring();
+        Timeline& tl = timeline();
         if (state() != kStreaming || !ring || !model(m))
         {
+            tl.invalidate();
             silent();
             return false;
         }
 
+        // This block's place on the shared timeline.
         const double now = nowSeconds();
-        const double desired = m.frames + m.rate * (now - m.time) - target;
-        const double nominal = m.rate / kHostRate;
-
-        if (!synced_ || std::fabs(desired - readPos_) > kResyncFrames)
+        const double blockSeconds = n / kHostRate;
+        if (!joined_)
         {
-            if (synced_ && fade_ > 0.0f) startCrossfade(readPos_, prevSources_, pairs);   // jump while playing
-            else fade_ = 0.0f;                                                           // from silence
-            readPos_ = desired;
-            errAvg_ = 0.0;
-            synced_ = true;
-            if (slot) slot->resyncs.fetch_add(1, std::memory_order_relaxed);
+            cycle_ = tl.join(now, blockSeconds);
+            joined_ = true;
+            offCycles_ = 0;
         }
+        else
+            ++cycle_;
+        const uint64_t w = written();
+        const double desired = m.frames + m.rate * (now - m.time) - sharedTarget(own);
+        TimelineStep st;
+        if (!tl.step(cycle_, n, now, desired, m.rate / kHostRate,
+                     (double) w - (kRingFrames - 64), (double) w, st))
+        {
+            joined_ = false;   // too far behind the others: join again next block
+            silent();
+            return false;
+        }
+        // Computed by another instance at a very different time: we count cycles wrong
+        // (a missed block, or a bad guess at join). Three in a row: join again.
+        offCycles_ = std::fabs(now - st.time) > 0.75 * blockSeconds ? offCycles_ + 1 : 0;
+        if (offCycles_ >= 3) joined_ = false;
+        if (st.jumped && slot) slot->resyncs.fetch_add(1, std::memory_order_relaxed);
+
+        // Continuity with what this instance played last block.
+        const bool continuous = playing_ && std::fabs(st.pos - nextPos_) < 1.0;
+        if (playing_ && !continuous && fade_ > 0.0f)
+            startCrossfade(nextPos_, prevSources_, pairs);   // the read position moved under us
+        else if (!playing_)
+            fade_ = 0.0f;                                    // from silence
         else if (fade_ > 0.0f)
         {
             for (int p = 0; p < pairs; ++p)
                 if (prevSources_[p] >= 0 && sources[p] != prevSources_[p])
                 {
-                    startCrossfade(readPos_, prevSources_, pairs);   // same position, old pairs
+                    startCrossfade(st.pos, prevSources_, pairs);   // same position, old pairs
                     break;
                 }
         }
         for (int p = 0; p < pairs; ++p) prevSources_[p] = sources[p];
 
-        const double err = desired - readPos_;
-        errAvg_ += (n / (kHostRate * 0.3)) * (err - errAvg_);
-        double ratio = nominal * (1.0 + errAvg_ / kStreamRate);
-        if (ratio < nominal * 0.995) ratio = nominal * 0.995;
-        if (ratio > nominal * 1.005) ratio = nominal * 1.005;
-
         // Every frame we touch must be written and not yet overwritten.
-        const uint64_t w = written();
-        if (!readable(readPos_, n, ratio, w))
+        const double ratio = st.ratio;
+        if (!readable(st.pos, n, ratio, w))
         {
             silent();
             if (slot) slot->underruns.fetch_add(1, std::memory_order_relaxed);
@@ -105,11 +124,10 @@ public:
         }
 
         const float fadeStep = 1.0f / kFadeFrames;
-        double pos = readPos_;
         for (int i = 0; i < n; ++i)
         {
             if (fade_ < 1.0f) fade_ = fade_ + fadeStep < 1.0f ? fade_ + fadeStep : 1.0f;
-            Taps t(ring, pos);
+            Taps t(ring, st.pos + i * ratio);
             float mixNew = fade_, mixOld = 0.0f;
             Taps x;
             if (xLeft_ > 0)
@@ -136,13 +154,13 @@ public:
                 outs[2 * p][i]     = l * gains[p];
                 outs[2 * p + 1][i] = r * gains[p];
             }
-            pos += ratio;
         }
-        readPos_ = pos;
+        nextPos_ = st.pos + n * ratio;
+        playing_ = true;
 
         if (slot)
         {
-            slot->lagFrames.store((float) ((double) w - readPos_), std::memory_order_relaxed);
+            slot->lagFrames.store((float) ((double) w - nextPos_), std::memory_order_relaxed);
             slot->ratio.store(ratio, std::memory_order_relaxed);
         }
         return true;
@@ -150,7 +168,6 @@ public:
 
 private:
     static constexpr double kHostRate = 44100.0;
-    static constexpr double kResyncFrames = 2400.0;   // 50 ms off target: jump instead of steering
 
     // The four Hermite taps around a read position, one frame of all channels each.
     struct Taps
@@ -196,15 +213,17 @@ private:
     // Nothing played this block: the next audible block starts with a fade-in.
     void silent()
     {
-        synced_ = false;
+        playing_ = false;
         fade_ = 0.0f;
         xLeft_ = 0;
     }
 
     int maxBlock_ = 512;
-    bool synced_ = false;
-    double readPos_ = 0.0;
-    double errAvg_ = 0.0;
+    bool joined_ = false;     // cycle_ is this instance's place on the shared timeline
+    uint64_t cycle_ = 0;
+    int offCycles_ = 0;       // blocks in a row whose entry was computed far from our call time
+    bool playing_ = false;    // the last block played audio ...
+    double nextPos_ = 0.0;    // ... and this is where it would continue
     float fade_ = 0.0f;                // fade-in envelope, 0..1
     int prevSources_[kMaxPairs] = {};  // the pairs played last block (-1: none yet)
     int xSources_[kMaxPairs] = {};     // crossfade: the old pairs ...

@@ -32,6 +32,9 @@ enum ParamIndex
     kVolume = 0,
     kSource,
     kExtra,
+#ifdef DTTRACK_TEST_INVERT
+    kInvert,   // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
+#endif
     kNumParams
 };
 
@@ -51,6 +54,9 @@ public:
         for (int i = 0; i < dtb::kNumSources; ++i) sources.push_back(dtb::sourceName(i));
         addParam(mpc::choiceParam("source", "Source", sources, 1));
         addParam(mpc::floatParam("extra", "Extra", 0.0f, 20.0f, kDefaultExtraMs, "ms", 1));
+#ifdef DTTRACK_TEST_INVERT
+        addParam(mpc::boolParam("invert", "Invert", false));
+#endif
 
         addProgram("Track 1", {0, 1, kDefaultExtraMs});
         addProgram("Main", {0, 0, kDefaultExtraMs});
@@ -89,7 +95,10 @@ public:
         }
 
         float* outs[2] = {outL, outR};
-        const float targetGain = dbToGain(get(kVolume));
+        float targetGain = dbToGain(get(kVolume));
+#ifdef DTTRACK_TEST_INVERT
+        if (getBool(kInvert)) targetGain = -targetGain;
+#endif
         reader_.process(slot_, &source, 1, outs, n, get(kExtra), &gain_, &targetGain);
     }
 

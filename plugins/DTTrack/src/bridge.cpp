@@ -22,6 +22,12 @@ const char* sourceName(int s)
     return (s >= 0 && s < kNumSources) ? kNames[s] : "?";
 }
 
+Timeline& timeline()
+{
+    static Timeline t;
+    return t;
+}
+
 double nowSeconds()
 {
     timespec ts;
@@ -42,6 +48,7 @@ State state() { return kStopped; }
 const float* ring() { return g_silence; }
 uint64_t written() { return 0; }
 bool model(Model&) { return false; }
+double sharedTarget(double own) { return own; }
 } // namespace dtb
 
 #else
@@ -364,6 +371,18 @@ void release(InstanceStats* slot)
 State state() { return (State) g_state.load(std::memory_order_relaxed); }
 const float* ring() { return g_ring; }
 uint64_t written() { return g_written.load(std::memory_order_acquire); }
+
+double sharedTarget(double own)
+{
+    double t = own;
+    for (InstanceStats& s : g_slots)
+        if (s.used.load(std::memory_order_relaxed))
+        {
+            const double v = s.targetFrames.load(std::memory_order_relaxed);
+            if (v > t) t = v;
+        }
+    return t;
+}
 
 bool model(Model& out)
 {
