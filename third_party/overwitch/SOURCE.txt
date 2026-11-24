@@ -1,0 +1,3 @@
+Copied from https://github.com/dagargo/overwitch at 8b7b0a67eac0741bfedd3bc23b485ad9d912c9e0
+engine.c, engine.h: MIT (see file headers). overwitch.h: GPL-3.0-or-later (COPYING).
+shim/libusb.h: LGPL-2.1, copied from https://github.com/libusb/libusb HEAD (73a6eb8); the device ships libusb-1.0.so.0.4.0.

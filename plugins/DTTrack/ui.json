@@ -1,0 +1,18 @@
+{
+  "pages": [
+    {
+      "name": "MAIN",
+      "controls": [
+        "Source",
+        "Volume",
+        "Extra"
+      ]
+    }
+  ],
+  "style": {
+    "background": "ff1e1d1e",
+    "accent": "ffd31145",
+    "text": "ffffffff",
+    "muted": "ff6a6a6c"
+  }
+}

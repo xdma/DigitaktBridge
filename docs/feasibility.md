@@ -1,0 +1,182 @@
+# Feasibility: Digitakt II audio into MPC plugins over USB
+
+## Step 1: Digitakt II in Overbridge mode on the MPC host port (2026-11-24)
+
+Setup: Digitakt II, USB CONFIG = Overbridge, on the MPC Live III's rear USB-A port. MPC OS 3.10.1, connected to the Mac
+over USB-C. Probed read-only over SSH (developer mode) at 192.168.1.27.
+
+### Facts
+
+- Kernel: `Linux 6.18.44-imb-...-rt6`, PREEMPT_RT, aarch64, 8 cores.
+- The MPC app (`/usr/bin/MPC`, thread "MPC 3 Main") **runs as root**. A plugin runs inside that process, so it has
+  root too.
+- Digitakt II enumerates as `1935:0b2b` "Elektron Digitakt II", high speed (480 Mbit/s), at `5-1.1`. It sits behind
+  the MPC's internal VIA USB2.0 hub, together with a 2.4G wireless dongle.
+- Device node `/dev/bus/usb/005/005` exists (`crw-rw-r-- root`). usbfs works; `usbfs_memory_mb` = 16.
+- `libusb-1.0.so.0` (0.4.0 soname) is in `/lib` and `/usr/lib`. It can be `dlopen`ed like `libasound` was in
+  LinkSpike, or bundled.
+- One configuration, 6 interfaces (decoded from `probes/dt2-descriptors.bin`):
+
+| IF | Alt | Endpoint | Meaning (assumed) | Kernel driver |
+| --- | --- | --- | --- | --- |
+| 0 | 0 | none | vendor | **none** |
+| 1 | 1/2/3 | 0x83 IN interrupt, maxp 32/88/**1012**, every microframe | audio device → host | **none** |
+| 2 | 1/2/3 | 0x03 OUT interrupt, maxp 32/88/**256**, every microframe | audio host → device | **none** |
+| 3 | 0 | 0x02 OUT bulk 512, 0x82 IN interrupt 64 | control / parameters | **none** |
+| 4 | 0 | none | USB Audio control (class 01/01) | snd-usb-audio |
+| 5 | 0 | 0x01 OUT bulk, 0x81 IN bulk | USB MIDI (class 01/03) | snd-usb-audio |
+
+- ALSA card 2 "Elektron Digitakt II" is MIDI only (no PCM streams). So in Overbridge mode the kernel exposes no audio.
+  The MPC itself cannot see the Digitakt's audio.
+
+### What it means
+
+Every blocker named before the probe is clear:
+
+1. **Access:** root plus usbfs plus libusb on the system. A plugin can open the device.
+2. **No conflict with the kernel:** the Overbridge interfaces 0–3 are unbound. MIDI (4–5) stays with snd-usb-audio, so
+   the MPC can keep the Digitakt's MIDI over USB (but see step 3: the stock engine briefly drops it at start).
+3. **Bandwidth:** IN 1012 bytes per 125 µs microframe is about 8 MB/s, far above 16 channels × 48 kHz × 4 bytes
+   (3 MB/s). High speed is enough.
+
+Not yet known, needs step 3 (a test program that streams):
+
+- Whether claiming interfaces 1–3 and starting the Overbridge stream works from a process while the MPC app runs.
+- The block format on the wire for Digitakt II (channel count and order). Overwitch's device table has it.
+- CPU cost of the transfer thread plus resampling 48 → 44.1 kHz on the A55.
+- Real latency.
+- Whether the 2.4G dongle on the same internal hub matters (probably not).
+
+## Step 2: Digitakt II in USB Audio/MIDI (class-compliant) mode (2026-11-24)
+
+Purpose: check whether the class-compliant mode already gives per-track channels. If it did, the plugin could read
+them through ALSA (`libasound`, proven in LinkSpike) with no Overbridge protocol at all.
+
+Result: **no, stereo only.**
+
+- The product ID changes to `1935:102b`. All 5 interfaces are standard USB Audio/MIDI and bound by snd-usb-audio
+  (raw descriptors: `probes/dt2-descriptors-usbaudio.bin`).
+- ALSA card 2 has one capture stream of **2 channels** (FL FR), S32_LE, 48000 Hz only, and 2 playback channels.
+- The stream is `Stop`: the MPC app does not open the Digitakt's PCM. It runs only its own card.
+
+Side fact: the MPC's own audio card (card 0) runs at **44100 Hz** fixed: 30 playback and 26 capture channels,
+S32_LE, 125 µs packets. So the 48 → 44.1 kHz conversion is needed, as expected.
+
+**Conclusion: per-track audio exists only in Overbridge mode. The plugin has to speak the Overbridge protocol.**
+
+## Licence decision (2026-11-24)
+
+Overwitch (the open Linux implementation of the Overbridge protocol) is GPL-3.0. Decision by Dima: use Overwitch's
+code for now and accept GPL-3.0 for this plugin; the project may be open source anyway. If plans change, the engine
+gets replaced with our own, written with what we learn from this one.
+
+## Step 3: streaming from Digitakt II next to the running MPC app (2026-11-24)
+
+Probe: `probes/dtrec/dtrec.c`, a stand-alone aarch64 program built from Overwitch's `engine.c` (MIT) with a
+hard-coded Digitakt II description (`dt2_desc.h`, generated from Overwitch's `res/devices.json`). Small shims in
+`shim/` replace Overwitch's glib-based `utils.h` and libsamplerate; the device's own `libusb-1.0.so.0` is used.
+Run from `/nvme/DigitaktBridge-probe/` over SSH while the MPC app was running and Dima's Digitakt pattern played
+tracks 1–8. Analysis: `probes/analyze_rec.py`.
+
+Build: `probes/build.sh` (also builds `dthost`).
+
+(`build/sysroot/libusb-1.0.so` is a copy of the device's `/usr/lib/libusb-1.0.so.0.4.0`, used only for linking;
+`probes/build.sh` fetches it from the MPC on first use.)
+
+### Results
+
+- **It works.** The engine opens the device, claims the Overbridge interfaces and streams from inside a process
+  next to the MPC app. The device reports "Digitakt II", firmware string "0082 1.17".
+- **42 output channels** at 48 kHz: Main L/R, Track 1–16 L/R, Delay, Reverb, Chorus L/R, Input L/R. Tracks 1–6
+  arrive as 32-bit, tracks 7–16 and the rest as 24-bit (USB frame 140 bytes).
+- **Separate tracks are real.** Tracks 1–8 carry signal and 9–16 are silent, matching the pattern. The highest
+  correlation between any two active tracks is 0.047. The Delay and Reverb returns come as their own pairs. Main is
+  not the plain sum of the other channels (residual rms 0.058 against 0.116), most likely because of the master
+  section.
+- **Stream rate** measured against the MPC's monotonic clock: 48000.5 Hz over 8 s (48002.7 Hz over 3 s). So the
+  Digitakt's clock is very close to nominal, and the drift to the MPC's 44.1 kHz clock has to be tracked anyway.
+- **No dropouts seen in 8 s.** The only all-zero stretch is the first 141 frames (stream warm-up). This rests on
+  the measured rate and that zero-run check only; the engine's USB error counters printed garbage in this setup
+  (not investigated). It is not a stability result.
+- **Deliveries:** 168 frames each (24 blocks × 7 frames = 3.5 ms), every time. Overwitch allows 6–24 blocks, so
+  0.9 ms deliveries are possible if latency needs it.
+- **CPU:** the whole probe used 9.2–9.4 % of one A55 core (USB thread, sample conversion of all 42 channels,
+  copying). Resampling 48 → 44.1 kHz is **not** included (stubbed) and may cost more than the transport.
+- **USB MIDI blips at start, then stays.** `ow_engine_init_v2` detaches the kernel driver from interfaces 4–5 and
+  calls `libusb_set_configuration`; the kernel then re-probes the MIDI interface (dmesg: "falling back to MIDI 1.0"
+  at each start). Polled every second during a 6 s run: interface 5 stays bound to snd-usb-audio and ALSA card 2
+  stays present; the ALSA sequencer client list changes once at start. So the Digitakt's MIDI port disappears and
+  comes back when the engine starts. In a plugin that would happen on every engine start. Likely fix (untested):
+  skip the detach and `set_configuration`, since configuration 1 is already active. MIDI traffic during the stream
+  is not yet tested.
+- Probe bug found and fixed: `ow_engine_destroy` frees `engine->device`, so the device must be heap-allocated.
+
+### Not yet known
+
+- Whether the MPC's own audio glitched during the run (ask Dima).
+- End-to-end latency inside a plugin (needs the plugin: USB → ring buffer → resampler → MPC block).
+- Behaviour inside the MPC process itself: one engine shared by several plugin instances, start/stop when
+  instances are added and removed, project load, Digitakt unplugged mid-stream.
+
+### Verdict
+
+Feasible. Device access, protocol, per-track data and bandwidth are answered on the real hardware. CPU is answered
+for the transport only. What remains is plugin engineering: resampling and its cost, keeping MIDI up at engine start,
+long-run stability, and life inside the MPC process.
+
+Device housekeeping: `/nvme/DigitaktBridge-probe/dtrec` (the probe binary) stays on the MPC for further runs; the
+WAV and logs were deleted. Core dumps are disabled on the device (`/data/coredumps.enabled` absent), so the three
+early crashes left nothing behind.
+
+## Step 4: the DT Track prototype plugin (2026-11-24)
+
+`plugins/DTTrack/`: an SDK instrument plugin. One instance per MPC plugin track; parameter Source picks the
+Overbridge pair (Main, Track 1–16, Delay, Reverb, Chorus, Input), plus Volume and Extra (safety latency, ms).
+
+Design:
+- `bridge.cpp`: one process-wide connection. The first instance starts a manager thread that finds the
+  Digitakt II, starts Overwitch's engine (ported to C++ by `tools/port_engine.py`) and reconnects when it
+  disappears; the last instance stops it. The engine thread writes all 42 channels into one 16384-frame ring
+  and feeds a delay-locked loop that models the write position over time. Status every second in
+  `/tmp/dttrack-status.txt` on the MPC.
+- `usb_dl.cpp`: the MPC's own `libusb-1.0.so.0` loaded with `dlopen` (the SDK build links only libc).
+- `DTTrack.cpp`: each instance steers its read position to "model now − target", resamples its pair
+  48 → 44.1 kHz with 4-point Hermite, ratio = model rate / 44100 with a slow correction.
+- MIDI kept: the port skips `libusb_set_configuration` and the kernel-driver detach when configuration 1 is
+  already active. Verified: no "falling back to MIDI 1.0" re-probe when the plugin starts.
+- Build check: `tools/check_undefined.sh` (build.py does not catch undefined symbols; the first build had
+  one from C `inline` functions).
+
+### Incident: USB blocks too small crash the Digitakt's USB audio
+
+With 8 (and 6) blocks per transfer, every host→device transfer timed out (~96/s,
+`LIBUSB_TRANSFER_TIMED_OUT`) and the Digitakt sent only silence, to any program, until it was power-cycled.
+Re-plugging the cable did not help. Overwitch's README warns about exactly this. Blocks are fixed at 24 now
+(`bridge.h`), with a comment. After the power cycle: zero timeouts, sound back.
+
+### Results
+
+Outside the MPC app (`probes/dthost/dthost.cpp`, a real-time VST2 host run on the MPC, 256-frame blocks):
+3 instances, 2 × 15 s: process() 0.05 ms for all three per 5.8 ms block, no gaps after the first 0.33 s
+(start-up), no clicks on Track 1.
+
+Inside the MPC app (Dima: Track 1 on one plugin track, Track 3 on another with MPC delay and reverb on a
+send), MPC block size 128:
+- Plays; the MPC did not crash. Two instances, about 6 minutes at the time of reading.
+- Underruns: 11 and 9 in the first minutes (likely while Dima added plugins and effects), **0 during a
+  60 s watch of steady play**.
+- Engine thread: about 8 % of one core (31.7 s CPU over about 6.5 min). The plugin's own process() is
+  negligible (measured in dthost).
+- Latency target 451 stream frames (9.4 ms: 168 USB + 139 block + 48 + Extra 2 ms) plus the MPC's own
+  output buffering. The lowest lag seen at a status read was 133 frames after a block, so the margin to an
+  underrun is about 2.5–3 ms of USB jitter.
+- `ctx.transport.samplePos` is always 0 on the MPC, so it cannot be used to align instances.
+
+### Known limits of the prototype
+
+- Instances are aligned only to within their call-order spread (each steers on its own); fine for separate
+  tracks, not proven for summing correlated sources.
+- Start-up: 1–3 resyncs and about 0.3 s of silence while the model settles.
+- The margin is tight; a larger default Extra (4–5 ms) or an adaptive target would remove the rare underruns.
+- Not tested: unplugging the Digitakt while the MPC plays, project save/reload, more than 3 instances, MIDI
+  traffic over the same cable during streaming.

@@ -1,0 +1,8 @@
+# build outputs
+build/
+plugins/*/build/
+plugins/*/dist/
+# reference checkouts, never a build dependency
+vendor/
+.DS_Store
+__pycache__/
