@@ -393,6 +393,10 @@ Worker& worker()
     return w;
 }
 
+State state() { return (State) worker().state.load(std::memory_order_relaxed); }
+bool sampleName(int track, char* out, int cap, uint32_t* serial) { return worker().sampleName(track, out, cap, serial); }
+void requestSamples() { worker().wantSamples.store(true, std::memory_order_release); }
+
 Port* acquire()
 {
     std::lock_guard<std::mutex> lock(g_life);

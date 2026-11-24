@@ -9,7 +9,9 @@
 #include "mpc_vst2_abi.h"
 
 #include <cstdio>
+#include <cmath>
 #include <cstring>
+#include <string>
 #include <vector>
 
 extern "C" AEffect* VSTPluginMain(audioMasterCallback host);
@@ -20,6 +22,19 @@ Port g_ports[4];
 int g_next = 0;
 Port* acquire() { Port* p = &g_ports[g_next++]; p->used.store(1); return p; }
 void release(Port* p) { if (p) p->used.store(0); }
+State g_state = kConnected;
+const char* g_name = "BD Booming";
+uint32_t g_serial = 1;
+int g_requests = 0;
+State state() { return g_state; }
+bool sampleName(int track, char* out, int cap, uint32_t* serial)
+{
+    if (serial) *serial = g_serial;
+    if (track != 0) return false;
+    if (out && cap > 0) { std::strncpy(out, g_name, (size_t) cap - 1); out[cap - 1] = 0; }
+    return true;
+}
+void requestSamples() { ++g_requests; }
 } // namespace dtb::midi
 
 namespace {
@@ -31,11 +46,11 @@ void check(bool ok, const char* what)
     if (!ok) ++g_failures;
 }
 
-int g_automate = 0, g_automateIndex = -1;
+int g_automate[64] = {};   // audioMasterAutomate calls per parameter index
 VstIntPtr host(AEffect*, VstInt32 opcode, VstInt32 index, VstIntPtr, void*, float)
 {
     if (opcode == audioMasterVersion) return 2400;
-    if (opcode == audioMasterAutomate) { ++g_automate; g_automateIndex = index; }
+    if (opcode == audioMasterAutomate && index >= 0 && index < 64) ++g_automate[index];
     return 0;
 }
 
@@ -135,12 +150,12 @@ int main()
         q.sent();
 
         // The Digitakt's filter encoder: the control follows, the host is told, nothing is sent back.
-        g_automate = 0;
+        std::memset(g_automate, 0, sizeof g_automate);
         q.port->in.push(dtb::midi::InCC{74, 100});
         q.process(1);
         const float norm = q.e->getParameter(q.e, freq);
         check(std::fabs(norm * 127 - 100) < 0.5f, "the Digitakt's encoder moves the control");
-        check(g_automate == 1 && g_automateIndex == freq, "the host is told the control moved");
+        check(g_automate[freq] == 1, "the host is told the control moved");
         q.process(10);
         check(q.sent().empty(), "the value from the Digitakt is not sent back");
 
@@ -161,7 +176,28 @@ int main()
         s = q.sent();
         check(s.size() == 1 && s[0].channel == 2 && s[0].a == 62, "Source Track 3: notes on channel 3, no CCs on the switch");
 
-        // A held note is released when the instance goes away (checked below via the port).
+        // The text lines (display parameters after the controls).
+        const int statusIdx = kFirstCc + dtb::cc::kCount, sampleIdx = statusIdx + 1;
+        char text[256] = "";
+        q.e->dispatcher(q.e, effGetParamDisplay, statusIdx, 0, text, 0);
+        check(std::string(text) == "Not running", "status line: the desktop bridge is not running");
+        q.setPlain(1, 1, 20);   // Track 1
+        const int requests = dtb::midi::g_requests;
+        q.process(2);
+        check(dtb::midi::g_requests > requests, "a Source change asks for the sample names");
+        q.e->dispatcher(q.e, effGetParamDisplay, sampleIdx, 0, text, 0);
+        check(std::string(text) == "BD Booming", "sample line: the track's sample name");
+        std::memset(g_automate, 0, sizeof g_automate);
+        dtb::midi::g_serial = 2;   // the sample changed on the Digitakt
+        q.process(1);
+        check(g_automate[sampleIdx] == 1, "a new sample name is told to the MPC");
+        q.process(5);
+        check(g_automate[sampleIdx] == 1 && g_automate[statusIdx] == 0, "unchanged lines are not told again");
+        q.setPlain(1, 3, 20);
+        q.process(1);
+        q.midi(0x90, 62, 90);   // held through the end (released by unload, checked below)
+        q.process(1);
+        q.sent();
     }
     // q was destroyed with note 62 held: its port got the note-off.
     dtb::midi::OutEvent o;

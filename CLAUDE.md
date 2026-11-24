@@ -27,6 +27,9 @@ Chat in Russian. Code, comments, commits and docs in English.
   `schemas/…`, `.sdk-tools/…` → prefix with `deps/mpc-plugin-sdk/`. `plugins/<Name>` stays `plugins/<Name>`.
 - Build: `python3 deps/mpc-plugin-sdk/tools/build.py plugins/DTTrack`, then `tools/check_undefined.sh`
   (build.py does not catch undefined symbols, and the MPC would fail to load the plugin).
+- DT Track's skin is `plugins/DTTrack/skins/`, made by `python3 tools/make_skin.py` from `ui.json` plus two text
+  lines; build.py copies it and no longer runs gen_ui.py. Re-run make_skin.py after changing `ui.json` or parameters.
+- Mac unit tests: `plugins/DTTrack/tests/run.sh`.
 - Test: `deps/mpc-plugin-sdk/.sdk-tools/host_sim plugins/DTTrack/build/native/dt-track.dylib test --wav plugins/DTTrack/build/test.wav`.
   On the Mac the plugin is silent (no Overbridge there); the real path is tested on the MPC with `dthost`.
 - Install: `python3 deps/mpc-plugin-sdk/tools/mpc_remote.py <ip> add plugins/DTTrack --drive 1 --yes --no-color`.

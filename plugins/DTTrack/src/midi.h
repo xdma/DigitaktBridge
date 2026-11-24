@@ -189,4 +189,9 @@ Port* acquire();
 void release(Port* p);
 Worker& worker();
 
+// The process-wide worker's state and sample names, for the screen (any thread).
+State state();
+bool sampleName(int track, char* out, int cap, uint32_t* serial);
+void requestSamples();
+
 } // namespace dtb::midi

@@ -44,16 +44,36 @@ enum ParamIndex
     kTranspose,
     kFirstCc,                                     // the Digitakt controls (cc_params.h), in table order
     kAfterCc = kFirstCc + dtb::cc::kCount,
+    kStatus = kAfterCc,   // display only: the connection, as text (statusText)
+    kSample,              // display only: the track's sample name
 #ifdef DTTRACK_TEST_INVERT
-    kInvert = kAfterCc,   // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
-    kNumParams
-#else
-    kNumParams = kAfterCc
+    kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
+    kNumParams
 };
 
+// What the status line says (kStatus's value).
+enum StatusCode : int
+{
+    kStStopped = 0, kStSearching, kStStarting, kStUsbError, kStConnected, kStNoMidi, kStAudioOnly, kNumStatus
+};
+const char* statusText(int code)
+{
+    static const char* kText[kNumStatus] = {
+        "Not running",
+        "Looking for the Digitakt (USB)",
+        "Starting Overbridge...",
+        "USB error: replug the Digitakt",
+        "Connected",
+        "Connected, MIDI port not found",
+        "Connected (audio only)",
+    };
+    return code >= 0 && code < kNumStatus ? kText[code] : " ";
+}
+
 constexpr float kDefaultExtraMs = 4.0f;
-constexpr int kMaxNotifications = 24;     // parameter changes told to the MPC per block (Kolo's finding)   // margin to underruns was only 2.5-3 ms at 2 ms
+constexpr int kMaxNotifications = 24;     // parameter changes told to the MPC per block (Kolo's finding)
+constexpr int kLoadHoldFrames = 22050;    // after a load the MPC keeps the saved display values this long   // margin to underruns was only 2.5-3 ms at 2 ms
 
 float dbToGain(float dB) { return dB <= -40.0f ? 0.0f : std::pow(10.0f, dB / 20.0f); }
 
@@ -71,6 +91,8 @@ public:
         addParam(mpc::floatParam("extra", "Extra", 0.0f, 20.0f, kDefaultExtraMs, "ms", 1));
         addParam(mpc::intParam("transpose", "Transpose", -36, 36, 0, "st"));
         for (const dtb::cc::Def& d : dtb::cc::kDefs) addParam(ccParam(d));
+        addParam(displayParam("d_status", "Status", kNumStatus - 1));
+        addParam(displayParam("d_sample", "Sample", 1023));
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
@@ -110,11 +132,23 @@ public:
         ccValues(v);
         sender_.rebaseline(v);
         for (bool& p : notifyPending_) p = false;
+        shownStatus_ = shownSample_ = -1;   // tell the MPC both lines again ...
+        displayHold_ = kLoadHoldFrames;     // ... and once more after the MPC's load hold
     }
 
     // Bipolar controls read as -64..63 (hi-res: -64.0..63.9), like on the Digitakt.
     bool formatValue(int index, float plain, std::string& out) override
     {
+        if (index == kStatus)
+        {
+            out = statusText((int) std::lround(plain));
+            return true;
+        }
+        if (index == kSample)
+        {
+            out = sampleText(mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1));
+            return true;
+        }
         if (index < kFirstCc || index >= kAfterCc) return false;
         const dtb::cc::Def& d = dtb::cc::kDefs[index - kFirstCc];
         char buf[16];
@@ -179,6 +213,32 @@ public:
                 ++told;
             }
 
+        // The two text lines: tell the MPC when what they say changes.
+        if (source != lastSource_)
+        {
+            lastSource_ = source;
+            dtb::midi::requestSamples();
+        }
+        if (displayHold_ > 0 && (displayHold_ -= n) <= 0) shownStatus_ = shownSample_ = -1;
+        const int status = statusCode(source);
+        uint32_t serial = 0;
+        if (channel >= 0) dtb::midi::sampleName(channel, nullptr, 0, &serial);
+        const int sampleKey = (int) ((serial * 32u + (uint32_t) source) & 1023u);
+        if (status != shownStatus_ && told < kMaxNotifications)
+        {
+            set(kStatus, (float) status);
+            notifyHostParameterChanged(kStatus);
+            shownStatus_ = status;
+            ++told;
+        }
+        if (sampleKey != shownSample_ && told < kMaxNotifications)
+        {
+            set(kSample, (float) sampleKey);
+            notifyHostParameterChanged(kSample);
+            shownSample_ = sampleKey;
+            ++told;
+        }
+
         float* outs[2] = {outL, outR};
         float targetGain = dbToGain(get(kVolume));
 #ifdef DTTRACK_TEST_INVERT
@@ -227,6 +287,36 @@ private:
         }
     }
 
+    static mpc::Param displayParam(const char* id, const char* name, int max)
+    {
+        mpc::Param p = mpc::intParam(id, name, 0, max, 0);
+        p.automatable = false;
+        return p;
+    }
+
+    static int statusCode(int source)
+    {
+        switch (dtb::state())
+        {
+            case dtb::kSearching: return kStSearching;
+            case dtb::kStarting: return kStStarting;
+            case dtb::kError: return kStUsbError;
+            case dtb::kStreaming:
+                if (source < 1 || source > 16) return kStAudioOnly;
+                return dtb::midi::state() == dtb::midi::kConnected ? kStConnected : kStNoMidi;
+            default: return kStStopped;
+        }
+    }
+
+    // The sample line: the name of the sample on the Digitakt track (Track sources only).
+    static std::string sampleText(int source)
+    {
+        if (source < 1 || source > 16) return " ";
+        char name[dtb::midi::kNameMax];
+        if (!dtb::midi::sampleName(source - 1, name, sizeof name, nullptr)) return " ";
+        return name;
+    }
+
     void ccValues(int* v) const
     {
         for (int i = 0; i < dtb::cc::kCount; ++i) v[i] = getInt(kFirstCc + i);
@@ -237,6 +327,9 @@ private:
     dtb::NoteRouter notes_;
     dtb::cc::Sender sender_;
     bool notifyPending_[dtb::cc::kCount] = {};   // set from the Digitakt, not yet told to the MPC
+    int shownStatus_ = -1, shownSample_ = -1;    // what the MPC was last told the text lines are
+    int displayHold_ = 0;
+    int lastSource_ = -1;
     dtb::StreamReader reader_;
     float gain_ = 1.0f;
 };
