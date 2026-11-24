@@ -22,6 +22,7 @@
 #include "mpc_plugin.h"
 #include "bridge.h"
 #include "reader.h"
+#include "midi.h"
 
 #include <cmath>
 
@@ -62,9 +63,14 @@ public:
         addProgram("Main", {0, 0, kDefaultExtraMs});
 
         slot_ = dtb::acquire();
+        midi_ = dtb::midi::acquire();
     }
 
-    ~DTTrack() override { dtb::release(slot_); }
+    ~DTTrack() override
+    {
+        dtb::midi::release(midi_);
+        dtb::release(slot_);
+    }
 
     void prepare(double sampleRate, int maxBlockSize) override
     {
@@ -120,6 +126,7 @@ private:
     static constexpr char kUid[5] = "SnVB";
 
     dtb::InstanceStats* slot_ = nullptr;
+    dtb::midi::Port* midi_ = nullptr;   // nullptr: all MIDI ports taken (32 instances)
     dtb::StreamReader reader_;
     float gain_ = 1.0f;
 };
