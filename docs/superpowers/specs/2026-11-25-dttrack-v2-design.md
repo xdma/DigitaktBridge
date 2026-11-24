@@ -194,3 +194,13 @@ was proven in Third Planet's Harmony Link).
 - Reading the Digitakt's full parameter state: needs reverse engineering of the Overbridge parameter protocol
   (USB interface 3). Separate research project, only if Dima asks.
 - Note round-trip latency measurement / compensation for the MPC sequencer (declined for now).
+
+## Implementation notes (night of 2026-11-25, Mac only)
+
+- Alignment (step 2) ended up different from "fix the offset once at sync": the shared timeline (`timeline.h`)
+  decides which host cycle a call belongs to from the time since its newest entry (under 0.85 block = the same
+  cycle). Per-instance cycle counting broke for instances called late in a cycle (found in code review).
+- A change of the shared latency over 1 ms jumps the timeline (crossfaded) instead of steering.
+- The controls' 0.5 s quiet time applies after load/reset only, not after a Source change.
+- The skin is hand-made by `tools/make_skin.py` (gen_ui.py output plus two Label lines).
+- Device checks still to do: `docs/MORNING-2026-11-25.md`.
