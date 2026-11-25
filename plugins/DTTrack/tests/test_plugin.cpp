@@ -193,6 +193,18 @@ int main()
         check(g_automate[sampleIdx] == 1, "a new sample name is told to the MPC");
         q.process(5);
         check(g_automate[sampleIdx] == 1 && g_automate[statusIdx] == 0, "unchanged lines are not told again");
+
+        // Read: no requests while nothing changes; each press (either way) asks once.
+        const int readIdx = sampleIdx + 1;
+        int before = dtb::midi::g_requests;
+        q.process(50);
+        check(dtb::midi::g_requests == before, "no sample-name requests while nothing changes");
+        q.setPlain(readIdx, 1, 1);
+        q.process(2);
+        check(dtb::midi::g_requests == before + 1, "Read on: one request");
+        q.setPlain(readIdx, 0, 1);
+        q.process(2);
+        check(dtb::midi::g_requests == before + 2, "Read off: one more");
         q.setPlain(1, 3, 20);
         q.process(1);
         q.midi(0x90, 62, 90);   // held through the end (released by unload, checked below)

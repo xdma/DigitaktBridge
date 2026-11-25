@@ -36,6 +36,7 @@ struct Fake
     std::deque<std::vector<uint8_t>> inputSysex;   // payloads for queued SysEx events (kept alive)
     int opens = 0, closes = 0;
     bool answerSysex = true;
+    int ramReads = 0;                // RAM read requests seen
     int sampleSlotTrack1 = 131;
     std::string path1 = "/factory/Drums/BD Booming";
 } g;
@@ -84,10 +85,11 @@ void queueSysex(const std::vector<uint8_t>& bytes, size_t piece = 64)
 // The fake Digitakt answers SysEx requests.
 void digitaktAnswers(const uint8_t* raw, unsigned len)
 {
-    if (!g.answerSysex) return;
     uint8_t buf[256];
     const size_t n = sysex::decode(raw + 6, len - 7, buf);
     if (n < 5) return;
+    if (buf[4] == sysex::kRamRead) ++g.ramReads;
+    if (!g.answerSysex) return;
     const uint16_t seq = sysex::u16(buf);
     if (buf[4] == sysex::kRamRead)
     {
@@ -218,29 +220,41 @@ int main()
     check(w.sampleName(0, name, sizeof name, &serial) && std::string(name) == "BD Booming", "reads track 1's sample name");
     check(!w.sampleName(1, name, sizeof name), "track 2 has no sample");
 
-    // The sample on track 1 changes: picked up on the next round.
+    // The sample on track 1 changes: no polling (each read makes the Digitakt's LEDs lag),
+    // so nothing is asked until a request; then the new name shows up.
     g.sampleSlotTrack1 = 5;
     g.path1 = "/factory/Snares/SD Crack";
-    clock.t += Worker::kSamplesEveryMs + 10;
-    run(w, clock, 20);
-    uint32_t serial2 = 0;
-    check(w.sampleName(0, name, sizeof name, &serial2) && std::string(name) == "SD Crack" && serial2 != serial,
-          "a new sample on the track shows up with a new serial");
-
-    // A request now, without waiting 5 s.
     g.sent.clear();
+    clock.t += 60000;
+    run(w, clock, 20);
+    bool polled = false;
+    for (const Sent& s : g.sent) polled |= s.type == alsa::kSeqEvSysex;
+    check(!polled && w.sampleName(0, name, sizeof name) && std::string(name) == "BD Booming", "no SysEx without a request");
     w.wantSamples.store(true);
     run(w, clock, 150);
-    bool asked = false;
-    for (const Sent& s : g.sent) asked |= s.type == alsa::kSeqEvSysex;
-    check(asked, "wantSamples asks again soon");
+    uint32_t serial2 = 0;
+    check(w.sampleName(0, name, sizeof name, &serial2) && std::string(name) == "SD Crack" && serial2 != serial,
+          "a request reads again; the new sample shows up with a new serial");
 
-    // The Digitakt does not answer: the worker times out and tries again later, no hang.
+    // Requests close together: one read.
+    const int readsBefore = g.ramReads;
+    w.wantSamples.store(true);
+    run(w, clock, 10);
+    w.wantSamples.store(true);
+    run(w, clock, 150);
+    check(g.ramReads - readsBefore == 1, "two requests 20 ms apart: one RAM read");
+
+    // The Digitakt does not answer: the worker times out, tries kSampleTries times, then
+    // waits for a request; no hang.
     g.answerSysex = false;
     w.wantSamples.store(true);
     const uint32_t before = w.sysexTimeouts.load();
-    run(w, clock, 800);
-    check(w.sysexTimeouts.load() > before, "a missing SysEx reply times out");
+    for (int i = 0; i < 10; ++i)
+    {
+        run(w, clock, 600);
+        clock.t += Worker::kRetryMs;
+    }
+    check(w.sysexTimeouts.load() - before == (uint32_t) Worker::kSampleTries, "a missing reply: a few tries, then it stops asking");
     g.answerSysex = true;
 
     // Unplugged: back to searching, names gone; plugged in again: reconnects.

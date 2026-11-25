@@ -38,8 +38,11 @@ SETTINGS → MIDI CONFIG:
 | Extra | Safety latency on top of the automatic minimum, ms (default 4). Raise it if you hear clicks. All instances use the largest Extra any of them has |
 | Transpose | Semitones added to notes from the MPC track. Note 60 plays the sample at its own pitch |
 | Mute | Mutes the track in the Digitakt itself (CC 94) |
+| Read | Reads the sample names from the Digitakt again (press it after changing a sample or kit there) |
 
 Below them, two lines of text: whether the Digitakt is connected, and the name of the sample on the track.
+The names are read when the Digitakt connects, when Source changes and on Read, never on their own while
+playing: each read makes the Digitakt's LEDs lag behind its sound for a moment.
 
 **SOUND** (four blocks of four): filter Freq, Reso, Env Depth, Decay · amp Attack, Decay, Pan, Volume · source
 Tune, Start, Length, Level · Delay, Reverb and Chorus sends, Drive.

@@ -8,7 +8,9 @@
 //   - CCs the Digitakt sends (its encoders) are routed to the instances whose channel
 //     matches, into a second ring per instance (Port::popInbound);
 //   - the worker reads the 16 tracks' sample names over SysEx (elektron_sysex.h) on
-//     connect, on request and every few seconds, into a table any thread may read.
+//     connect and on request (Source change, the Read button), into a table any thread may
+//     read. Never periodically: each read (~11 KB, ~260 ms) makes the Digitakt's LEDs lag
+//     behind its sound for a moment (feasibility.md, step 6).
 // Ports are owner-only (no SUBS_*), so the MPC app cannot subscribe to them: nothing
 // DT Track sends echoes into the MPC's own tracks.
 #pragma once
@@ -113,7 +115,7 @@ class Worker
 public:
     static constexpr int kPollMs = 2;
     static constexpr double kRetryMs = 2000;       // reconnect / recheck the Digitakt's client
-    static constexpr double kSamplesEveryMs = 5000;
+    static constexpr int kSampleTries = 3;         // a failed read is retried this often, then waits for a request
     static constexpr double kReplyTimeoutMs = 1000;
 
     Worker(alsa::SeqApi api, Clock& clock) : api_(api), clock_(clock), loaded_(true) {}
@@ -129,7 +131,7 @@ public:
     void releasePort(Port* p);
 
     std::atomic<int> state{kNoAlsa};
-    std::atomic<bool> wantSamples{false};   // any thread: read the sample names again soon
+    std::atomic<bool> wantSamples{false};   // any thread: read the sample names again (once, ~200 ms later)
 
     // Any thread: the sample name of track t (0..15) into out; serial changes whenever it
     // changes. False: nothing known (no sample, not read yet, or no connection).
@@ -145,6 +147,7 @@ private:
     void readInput(double now);
     void onSysex(const uint8_t* msg, size_t len, double now);
     void samples(double now);
+    void retryLater(double now);
     bool sendSysex(const uint8_t* msg, size_t len);
     void setName(int t, const char* name);
     void writeStatus(double now);
@@ -167,7 +170,9 @@ private:
     Sx sx_ = Sx::Idle;
     uint16_t seq_ = 1, waitSeq_ = 0;
     int waitTrack_ = -1;
-    double deadline_ = 0, nextRam_ = 0;
+    double deadline_ = 0, nextRam_ = 0;   // nextRam_: when to read; kNever: until a request
+    int triesLeft_ = 0;
+    static constexpr double kNever = 1e300;
     sysex::TrackSample known_[sysex::kMaxTracks] = {};
     bool needPath_[sysex::kMaxTracks] = {};
     sysex::Assembler<16384> assembler_;

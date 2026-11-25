@@ -173,6 +173,7 @@ void Worker::connect(double now)
     nextCheck_ = now + kRetryMs;
     sx_ = Sx::Idle;
     nextRam_ = now;   // sample names at once
+    triesLeft_ = kSampleTries;
     for (auto& k : known_) k = sysex::TrackSample{};
     state.store(kConnected, std::memory_order_relaxed);
 }
@@ -268,16 +269,20 @@ void Worker::samples(double now)
     {
         sysexTimeouts.store(sysexTimeouts.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         sx_ = Sx::Idle;
-        nextRam_ = now + kRetryMs;
+        retryLater(now);
     }
     if (sx_ != Sx::Idle) return;
-    if (wantSamples.exchange(false, std::memory_order_acq_rel) && nextRam_ > now + 200) nextRam_ = now + 200;
+    if (wantSamples.exchange(false, std::memory_order_acq_rel))
+    {
+        triesLeft_ = kSampleTries;
+        if (nextRam_ > now + 200) nextRam_ = now + 200;   // requests close together: one read
+    }
     if (now < nextRam_) return;
     uint8_t frame[32];
     waitSeq_ = seq_++;
     if (!sendSysex(frame, sysex::ramRead(waitSeq_, frame)))
     {
-        nextRam_ = now + kRetryMs;
+        retryLater(now);
         return;
     }
     sx_ = Sx::WaitRam;
@@ -296,7 +301,7 @@ void Worker::onSysex(const uint8_t* msg, size_t len, double now)
         if (!sysex::parseRam(r, t, count))
         {
             sx_ = Sx::Idle;
-            nextRam_ = now + kRetryMs;
+            retryLater(now);
             return;
         }
         for (int i = 0; i < sysex::kMaxTracks; ++i)
@@ -331,7 +336,13 @@ void Worker::onSysex(const uint8_t* msg, size_t len, double now)
             return;
         }
     sx_ = Sx::Idle;
-    nextRam_ = now + kSamplesEveryMs;
+    nextRam_ = kNever;   // until the next request or connect
+}
+
+// A read failed: again after kRetryMs, at most kSampleTries times, then wait for a request.
+void Worker::retryLater(double now)
+{
+    nextRam_ = --triesLeft_ > 0 ? now + kRetryMs : kNever;
 }
 
 void Worker::setName(int t, const char* name)

@@ -24,6 +24,10 @@
         {
           "param": "Mute",
           "widget": "switch"
+        },
+        {
+          "param": "Read",
+          "widget": "switch"
         }
       ]
     },

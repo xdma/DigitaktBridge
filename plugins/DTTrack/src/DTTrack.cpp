@@ -46,6 +46,7 @@ enum ParamIndex
     kAfterCc = kFirstCc + dtb::cc::kCount,
     kStatus = kAfterCc,   // display only: the connection, as text (statusText)
     kSample,              // display only: the track's sample name
+    kRead,                // MAIN's Read button: every change reads the sample names again
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -93,6 +94,9 @@ public:
         for (const dtb::cc::Def& d : dtb::cc::kDefs) addParam(ccParam(d));
         addParam(displayParam("d_status", "Status", kNumStatus - 1));
         addParam(displayParam("d_sample", "Sample", 1023));
+        mpc::Param read = mpc::boolParam("read", "Read", false);
+        read.automatable = false;
+        addParam(read);
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
@@ -139,9 +143,11 @@ public:
     // Bipolar controls read as -64..63 (hi-res: -64.0..63.9), like on the Digitakt.
     bool formatValue(int index, float plain, std::string& out) override
     {
+        // The text lines say what is true now, whatever value a saved state or the host put
+        // there (the value only tells the MPC to ask again).
         if (index == kStatus)
         {
-            out = statusText((int) std::lround(plain));
+            out = statusText(statusCode(mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1)));
             return true;
         }
         if (index == kSample)
@@ -227,9 +233,13 @@ public:
             }
 
         // The two text lines: tell the MPC when what they say changes.
-        if (source != lastSource_)
+        // Sample names are read on connect, on a Source change and on Read; never by
+        // polling (each read makes the Digitakt's LEDs lag, midi.h).
+        const int read = getInt(kRead);
+        if (source != lastSource_ || read != lastRead_)
         {
             lastSource_ = source;
+            lastRead_ = read;
             dtb::midi::requestSamples();
         }
         if (displayHold_ > 0 && (displayHold_ -= n) <= 0) shownStatus_ = shownSample_ = -1;
@@ -343,6 +353,7 @@ private:
     int shownStatus_ = -1, shownSample_ = -1;    // what the MPC was last told the text lines are
     int displayHold_ = 0;
     int lastSource_ = -1;
+    int lastRead_ = -1;
     dtb::StreamReader reader_;
     float gain_ = 1.0f;
 };

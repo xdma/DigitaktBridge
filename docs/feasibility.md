@@ -219,6 +219,6 @@ app and the old DT Track. Digitakt II OS 1.17, MIDI CONFIG as in `plugins/DTTrac
   none after).
 - **SysEx reads load the Digitakt visibly**: with a 16-track RAM read every 2 s (`soak`), the Digitakt's LEDs
   lagged behind its sound about once per bar; the audio itself was fine. It stopped when the probe stopped.
-  DT Track v2 polls the same read every 5 s (`midi.h`, `kSamplesEveryMs`), so it would cause the same
-  hiccups less often.
+  DT Track v2 polled the same read every 5 s; now it reads only on connect, on a Source change and on its
+  Read button (Dima's choice).
 - Not checked yet: whether the MPC records or passes on the Digitakt's encoder CCs on the DT Track MPC track.
