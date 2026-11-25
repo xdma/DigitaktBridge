@@ -2,6 +2,7 @@
 # Builds the on-device test programs (aarch64 Linux) into build/:
 #   dtrec  - raw Overbridge capture to a 42-channel WAV
 #   dthost - real-time VST2 host that runs DT Track outside the MPC app
+#   dtmidi - MIDI and SysEx to the Digitakt II through the plugin's own ALSA code
 #
 # Usage: probes/build.sh [mpc-ip]   (from the repository root)
 # The MPC IP is needed only the first time, to copy its libusb for linking.
@@ -26,4 +27,7 @@ fi
 "$ZIG" c++ -std=c++17 -O2 -target aarch64-linux-gnu.2.31 -mcpu=cortex_a55 \
   -Ideps/mpc-plugin-sdk/framework probes/dthost/dthost.cpp -ldl -lpthread -o build/dthost
 
-echo "built build/dtrec build/dthost"
+"$ZIG" c++ -std=c++17 -O2 -target aarch64-linux-gnu.2.31 -mcpu=cortex_a55 \
+  -Iplugins/DTTrack/src probes/dtmidi/dtmidi.cpp plugins/DTTrack/src/alsa_dl.cpp -ldl -o build/dtmidi
+
+echo "built build/dtrec build/dthost build/dtmidi"

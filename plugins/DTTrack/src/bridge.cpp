@@ -22,6 +22,12 @@ const char* sourceName(int s)
     return (s >= 0 && s < kNumSources) ? kNames[s] : "?";
 }
 
+Timeline& timeline()
+{
+    static Timeline t;
+    return t;
+}
+
 double nowSeconds()
 {
     timespec ts;
@@ -42,6 +48,7 @@ State state() { return kStopped; }
 const float* ring() { return g_silence; }
 uint64_t written() { return 0; }
 bool model(Model&) { return false; }
+double sharedTarget(double own) { return own; }
 } // namespace dtb
 
 #else
@@ -200,9 +207,10 @@ void writeStatus(double& lastT, uint64_t& lastW)
         InstanceStats& s = g_slots[i];
         if (!s.used.load()) continue;
         fprintf(f, "inst %d source %s lag %.1f target %.1f ratio %.6f resyncs %u underruns %u blocks %u "
-                   "block_frames %d samplePos %.0f\n",
+                   "block_frames %d samplePos %.0f host_nanos %.0f host_flags 0x%x call_time %.6f\n",
                 i, sourceName(s.source.load()), s.lagFrames.load(), s.targetFrames.load(), s.ratio.load(),
-                s.resyncs.load(), s.underruns.load(), s.blocks.load(), s.blockFrames.load(), s.samplePos.load());
+                s.resyncs.load(), s.underruns.load(), s.blocks.load(), s.blockFrames.load(), s.samplePos.load(),
+                s.hostNanos.load(), s.hostFlags.load(), s.callTime.load());
     }
     fclose(f);
     rename(tmp, kStatusPath);
@@ -334,6 +342,9 @@ InstanceStats* acquire()
     {
         if (!s.used.load())
         {
+            s.targetFrames = 0;   // (sharedTarget() must not see the last owner's latency)
+            s.lagFrames = 0;
+            s.ratio = 0;
             s.used.store(1);
             s.resyncs = 0;
             s.underruns = 0;
@@ -364,6 +375,18 @@ void release(InstanceStats* slot)
 State state() { return (State) g_state.load(std::memory_order_relaxed); }
 const float* ring() { return g_ring; }
 uint64_t written() { return g_written.load(std::memory_order_acquire); }
+
+double sharedTarget(double own)
+{
+    double t = own;
+    for (InstanceStats& s : g_slots)
+        if (s.used.load(std::memory_order_relaxed))
+        {
+            const double v = s.targetFrames.load(std::memory_order_relaxed);
+            if (v > t) t = v;
+        }
+    return t;
+}
 
 bool model(Model& out)
 {

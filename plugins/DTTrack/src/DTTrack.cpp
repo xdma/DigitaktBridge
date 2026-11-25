@@ -6,22 +6,33 @@
 //
 // Signal flow per instance:
 //   shared 48 kHz ring (all 42 Overbridge channels)
-//     -> read position steered to "stream now - Latency"
-//     -> 4-point Hermite resampling 48 kHz -> 44.1 kHz, ratio follows the
-//        Digitakt clock (drift is tracked, not assumed)
+//     -> StreamReader (reader.h): read position steered to "stream now - Latency",
+//        4-point Hermite resampling 48 kHz -> 44.1 kHz, ratio follows the
+//        Digitakt clock (drift is tracked, not assumed), fades
 //     -> volume -> outputs 1/2
 //
 // Parameters:
 //   Volume   output gain (dB). Parameter 0, so the MPC's load-time nudge is harmless.
 //   Source   which Overbridge pair to play: Main, Track 1-16, Delay, Reverb, Chorus, Input.
 //   Extra    safety latency on top of the automatic minimum (ms). Raise it if you hear clicks.
+//   Transpose  semitones added to notes from the MPC track (60 = the sample's own pitch).
+//   Mute, SOUND and LFO controls (cc_params.h): sent to the Digitakt track as CCs when turned,
+//            never on load; turning the Digitakt's own encoders moves them too.
 //
-// MIDI is ignored. Licence: GPL-3.0-or-later (uses Overwitch).
+// Starts, resyncs and Source changes fade or crossfade over 5 ms (reader.h).
+// MIDI: notes from the MPC track play the Digitakt track (channel = track number,
+// shifted by Transpose), sent straight to the Digitakt over USB MIDI (midi.h, notes.h).
+// Licence: GPL-3.0-or-later (uses Overwitch).
 
 #include "mpc_plugin.h"
 #include "bridge.h"
+#include "reader.h"
+#include "midi.h"
+#include "notes.h"
+#include "cc_params.h"
 
 #include <cmath>
+#include <cstdio>
 
 namespace {
 
@@ -30,19 +41,42 @@ enum ParamIndex
     kVolume = 0,
     kSource,
     kExtra,
+    kTranspose,
+    kFirstCc,                                     // the Digitakt controls (cc_params.h), in table order
+    kAfterCc = kFirstCc + dtb::cc::kCount,
+    kStatus = kAfterCc,   // display only: the connection, as text (statusText)
+    kSample,              // display only: the track's sample name
+    kRead,                // MAIN's Read button: every change reads the sample names again
+#ifdef DTTRACK_TEST_INVERT
+    kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
+#endif
     kNumParams
 };
 
-constexpr double kHostRate = 44100.0;
-constexpr double kResyncFrames = 2400.0;  // 50 ms off target: jump instead of steering
-
-inline float hermite(float ym1, float y0, float y1, float y2, float f)
+// What the status line says (kStatus's value).
+enum StatusCode : int
 {
-    const float c1 = 0.5f * (y1 - ym1);
-    const float c2 = ym1 - 2.5f * y0 + 2.0f * y1 - 0.5f * y2;
-    const float c3 = 0.5f * (y2 - ym1) + 1.5f * (y0 - y1);
-    return ((c3 * f + c2) * f + c1) * f + y0;
+    kStStopped = 0, kStSearching, kStStarting, kStUsbError, kStConnected, kStNoMidi, kStAudioOnly, kNumStatus
+};
+const char* statusText(int code)
+{
+    static const char* kText[kNumStatus] = {
+        "Not running",
+        "Looking for the Digitakt (USB)",
+        "Starting Overbridge...",
+        "USB error: replug the Digitakt",
+        "Connected",
+        "Connected, MIDI port not found",
+        "Connected (audio only)",
+    };
+    return code >= 0 && code < kNumStatus ? kText[code] : " ";
 }
+
+constexpr float kDefaultExtraMs = 4.0f;
+constexpr int kMaxNotifications = 24;     // parameter changes told to the MPC per block (Kolo's finding)
+constexpr int kLoadHoldFrames = 22050;    // after a load the MPC keeps the saved display values this long   // margin to underruns was only 2.5-3 ms at 2 ms
+
+float dbToGain(float dB) { return dB <= -40.0f ? 0.0f : std::pow(10.0f, dB / 20.0f); }
 
 } // namespace
 
@@ -55,108 +89,185 @@ public:
         std::vector<std::string> sources;
         for (int i = 0; i < dtb::kNumSources; ++i) sources.push_back(dtb::sourceName(i));
         addParam(mpc::choiceParam("source", "Source", sources, 1));
-        addParam(mpc::floatParam("extra", "Extra", 0.0f, 20.0f, 2.0f, "ms", 1));
+        addParam(mpc::floatParam("extra", "Extra", 0.0f, 20.0f, kDefaultExtraMs, "ms", 1));
+        addParam(mpc::intParam("transpose", "Transpose", -36, 36, 0, "st"));
+        for (const dtb::cc::Def& d : dtb::cc::kDefs) addParam(ccParam(d));
+        addParam(displayParam("d_status", "Status", kNumStatus - 1));
+        addParam(displayParam("d_sample", "Sample", 1023));
+        mpc::Param read = mpc::boolParam("read", "Read", false);
+        read.automatable = false;
+        addParam(read);
+#ifdef DTTRACK_TEST_INVERT
+        addParam(mpc::boolParam("invert", "Invert", false));
+#endif
 
-        addProgram("Track 1", {0, 1, 2});
-        addProgram("Main", {0, 0, 2});
+        static_assert(kNumParams >= kAfterCc, "parameter order");
+        addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
+        addProgram("Main", {0, 0, kDefaultExtraMs, 0});
 
         slot_ = dtb::acquire();
+        midi_ = dtb::midi::acquire();
+        int v[dtb::cc::kCount];
+        ccValues(v);
+        sender_.rebaseline(v);
     }
 
-    ~DTTrack() override { dtb::release(slot_); }
+    ~DTTrack() override
+    {
+        PortSink sink{midi_};
+        notes_.allOff(sink);   // (the host no longer processes: this thread may use the port)
+        dtb::midi::release(midi_);
+        dtb::release(slot_);
+    }
 
     void prepare(double sampleRate, int maxBlockSize) override
     {
-        (void) sampleRate;   // the MPC runs at 44.1 kHz; the ratio below uses kHostRate
-        maxBlock_ = maxBlockSize > 0 ? maxBlockSize : 512;
+        (void) sampleRate;   // the MPC runs at 44.1 kHz; the reader assumes it
+        reader_.prepare(maxBlockSize);
         reset();
     }
 
+    // Resume, state load, program change: values now are what the Digitakt is assumed to have.
     void reset() override
     {
-        synced_ = false;
+        reader_.reset();
         gain_ = dbToGain(get(kVolume));
+        int v[dtb::cc::kCount];
+        ccValues(v);
+        sender_.rebaseline(v);
+        for (bool& p : notifyPending_) p = false;
+        shownStatus_ = shownSample_ = -1;   // tell the MPC both lines again ...
+        displayHold_ = kLoadHoldFrames;     // ... and once more after the MPC's load hold
+    }
+
+    // Bipolar controls read as -64..63 (hi-res: -64.0..63.9), like on the Digitakt.
+    bool formatValue(int index, float plain, std::string& out) override
+    {
+        // The text lines say what is true now, whatever value a saved state or the host put
+        // there (the value only tells the MPC to ask again).
+        if (index == kStatus)
+        {
+            out = statusText(statusCode(mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1)));
+            return true;
+        }
+        if (index == kSample)
+        {
+            out = sampleText(mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1));
+            return true;
+        }
+        if (index < kFirstCc || index >= kAfterCc) return false;
+        const dtb::cc::Def& d = dtb::cc::kDefs[index - kFirstCc];
+        char buf[16];
+        const int v = (int) std::lround(plain);
+        if (d.kind == dtb::cc::Kind::Bipolar) std::snprintf(buf, sizeof buf, "%d", v - 64);
+        else if (d.kind == dtb::cc::Kind::HiRes) std::snprintf(buf, sizeof buf, "%.1f", (v - 8192) / 128.0);
+        else return false;
+        out = buf;
+        return true;
     }
 
     void process(mpc::ProcessContext& ctx) override
     {
         const int n = ctx.numFrames;
         float* outL = ctx.outputs[0];
-        float* outR = ctx.numOutputs > 1 ? ctx.outputs[1] : nullptr;
+        float* outR = ctx.numOutputs > 1 ? ctx.outputs[1] : outL;   // (mono host: L gets R)
         const int source = mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1);
-        const double target = targetFrames();
 
         if (slot_)
         {
             slot_->source.store(source, std::memory_order_relaxed);
-            slot_->targetFrames.store((float) target, std::memory_order_relaxed);
             slot_->samplePos.store(ctx.transport.samplePos, std::memory_order_relaxed);
             slot_->blocks.fetch_add(1, std::memory_order_relaxed);
             slot_->blockFrames.store(n, std::memory_order_relaxed);
+            // Learning: does the MPC give one nanoSeconds per host cycle? That would be a true
+            // cycle id for the shared timeline (timeline.h). Only logged for now.
+            if (host_ && effect_)
+            {
+                const VstIntPtr r = host_(effect_, audioMasterGetTime, 0, kVstNanosValid, nullptr, 0.0f);
+                if (r)
+                {
+                    const VstTimeInfo* ti = reinterpret_cast<const VstTimeInfo*>(r);
+                    slot_->hostNanos.store(ti->nanoSeconds, std::memory_order_relaxed);
+                    slot_->hostFlags.store(ti->flags, std::memory_order_relaxed);
+                }
+                slot_->callTime.store(dtb::nowSeconds(), std::memory_order_relaxed);
+            }
         }
 
-        dtb::Model m;
-        const float* ring = dtb::ring();
-        if (dtb::state() != dtb::kStreaming || !ring || !dtb::model(m))
+        // Notes from the MPC track to the Digitakt track this instance plays.
+        const int channel = source >= 1 && source <= 16 ? source - 1 : -1;
+        if (midi_) midi_->setChannel(channel);
+        PortSink sink{midi_};
+        notes_.update(channel, getInt(kTranspose), ctx.transport.valid && ctx.transport.playing, sink);
+        for (int i = 0; i < ctx.numMidiEvents; ++i)
         {
-            synced_ = false;
-            return;   // outputs are already silent
+            const mpc::MidiEvent& e = ctx.midi[i];
+            notes_.event(e.data[0], e.data[1], e.data[2], sink);
         }
 
-        // Where the stream is "now", minus the latency we keep in hand.
-        const double now = dtb::nowSeconds();
-        const double desired = m.frames + m.rate * (now - m.time) - target;
-        const double nominal = m.rate / kHostRate;
-
-        if (!synced_ || std::fabs(desired - readPos_) > kResyncFrames)
+        // Controls: the Digitakt's encoders first (they set value and baseline), then what
+        // changed here goes out (cc_params.h).
+        int v[dtb::cc::kCount];
+        ccValues(v);
+        if (midi_)
         {
-            readPos_ = desired;
-            errAvg_ = 0.0;
-            synced_ = true;
-            if (slot_) slot_->resyncs.fetch_add(1, std::memory_order_relaxed);
+            dtb::midi::InCC in;
+            while (midi_->popInbound(in))
+            {
+                int value = 0;
+                const int i = sender_.inbound(in.cc, in.value, v, value);
+                if (i < 0) continue;
+                v[i] = value;
+                set(kFirstCc + i, (float) value);
+                notifyPending_[i] = true;
+            }
         }
+        sender_.process(v, channel, n, sink);
+        int told = 0;
+        for (int i = 0; i < dtb::cc::kCount && told < kMaxNotifications; ++i)
+            if (notifyPending_[i])
+            {
+                notifyHostParameterChanged(kFirstCc + i);
+                notifyPending_[i] = false;
+                ++told;
+            }
 
-        // Steer gently toward the target: smooth the error (~0.3 s), correct it over ~1 s.
-        const double err = desired - readPos_;
-        errAvg_ += (n / (kHostRate * 0.3)) * (err - errAvg_);
-        double ratio = nominal * (1.0 + errAvg_ / dtb::kStreamRate);
-        ratio = mpc::clamp(ratio, nominal * 0.995, nominal * 1.005);
-
-        // Every frame we touch must be written and not yet overwritten.
-        const uint64_t w = dtb::written();
-        const double last = readPos_ + (n - 1) * ratio + 2.0;
-        if (readPos_ < 1.0 || last >= (double) w || readPos_ - 1.0 < (double) w - (dtb::kRingFrames - 64))
+        // The two text lines: tell the MPC when what they say changes.
+        // Sample names are read on connect, on a Source change and on Read; never by
+        // polling (each read makes the Digitakt's LEDs lag, midi.h).
+        const int read = getInt(kRead);
+        if (source != lastSource_ || read != lastRead_)
         {
-            synced_ = false;
-            if (slot_) slot_->underruns.fetch_add(1, std::memory_order_relaxed);
-            return;
+            lastSource_ = source;
+            lastRead_ = read;
+            dtb::midi::requestSamples();
+        }
+        if (displayHold_ > 0 && (displayHold_ -= n) <= 0) shownStatus_ = shownSample_ = -1;
+        const int status = statusCode(source);
+        uint32_t serial = 0;
+        if (channel >= 0) dtb::midi::sampleName(channel, nullptr, 0, &serial);
+        const int sampleKey = (int) ((serial * 32u + (uint32_t) source) & 1023u);
+        if (status != shownStatus_ && told < kMaxNotifications)
+        {
+            set(kStatus, (float) status);
+            notifyHostParameterChanged(kStatus);
+            shownStatus_ = status;
+            ++told;
+        }
+        if (sampleKey != shownSample_ && told < kMaxNotifications)
+        {
+            set(kSample, (float) sampleKey);
+            notifyHostParameterChanged(kSample);
+            shownSample_ = sampleKey;
+            ++told;
         }
 
-        const int ch = source * 2;
-        const float targetGain = dbToGain(get(kVolume));
-        double pos = readPos_;
-        for (int i = 0; i < n; ++i)
-        {
-            const uint64_t i0 = (uint64_t) pos;
-            const float f = (float) (pos - (double) i0);
-            const float* a = ring + ((i0 - 1) & (dtb::kRingFrames - 1)) * dtb::kChannels + ch;
-            const float* b = ring + ((i0)     & (dtb::kRingFrames - 1)) * dtb::kChannels + ch;
-            const float* c = ring + ((i0 + 1) & (dtb::kRingFrames - 1)) * dtb::kChannels + ch;
-            const float* d = ring + ((i0 + 2) & (dtb::kRingFrames - 1)) * dtb::kChannels + ch;
-            gain_ += 0.002f * (targetGain - gain_);
-            const float l = hermite(a[0], b[0], c[0], d[0], f) * gain_;
-            const float r = hermite(a[1], b[1], c[1], d[1], f) * gain_;
-            outL[i] = l;
-            if (outR) outR[i] = r;
-            pos += ratio;
-        }
-        readPos_ = pos;
-
-        if (slot_)
-        {
-            slot_->lagFrames.store((float) ((double) w - readPos_), std::memory_order_relaxed);
-            slot_->ratio.store(ratio, std::memory_order_relaxed);
-        }
+        float* outs[2] = {outL, outR};
+        float targetGain = dbToGain(get(kVolume));
+#ifdef DTTRACK_TEST_INVERT
+        if (getBool(kInvert)) targetGain = -targetGain;
+#endif
+        reader_.process(slot_, &source, 1, outs, n, get(kExtra), &gain_, &targetGain);
     }
 
 private:
@@ -176,20 +287,74 @@ private:
 
     static constexpr char kUid[5] = "SnVB";
 
-    static float dbToGain(float dB) { return dB <= -40.0f ? 0.0f : std::pow(10.0f, dB / 20.0f); }
-
-    // Frames of the 48 kHz stream kept between the read position and "now":
-    // one USB delivery + one host block (in stream frames) + 1 ms + Extra.
-    double targetFrames() const
+    // NoteRouter's and the controls' sink: the instance's MIDI port (none: nothing goes out).
+    struct PortSink
     {
-        return dtb::kBurstFrames + maxBlock_ * (dtb::kStreamRate / kHostRate) + 48.0 + get(kExtra) * 48.0;
+        dtb::midi::Port* port;
+        bool on(int ch, int n, int v) { return port && port->noteOn(ch, n, v); }
+        bool off(int ch, int n) { return port && port->noteOff(ch, n); }
+        bool cc(int ch, int c, int v) { return port && port->cc(ch, c, v); }
+    };
+
+    static mpc::Param ccParam(const dtb::cc::Def& d)
+    {
+        using dtb::cc::Kind;
+        switch (d.kind)
+        {
+            case Kind::Switch: return mpc::boolParam(d.id, d.name, d.def != 0);
+            case Kind::Dest:
+                return mpc::choiceParam(d.id, d.name, std::vector<std::string>(dtb::cc::kDestNames, dtb::cc::kDestNames + dtb::cc::kDestCount), d.def);
+            case Kind::Wave:
+                return mpc::choiceParam(d.id, d.name, std::vector<std::string>(dtb::cc::kWaveNames, dtb::cc::kWaveNames + dtb::cc::kWaveCount), d.def);
+            default: return mpc::intParam(d.id, d.name, 0, dtb::cc::maxValue(d), d.def);
+        }
+    }
+
+    static mpc::Param displayParam(const char* id, const char* name, int max)
+    {
+        mpc::Param p = mpc::intParam(id, name, 0, max, 0);
+        p.automatable = false;
+        return p;
+    }
+
+    static int statusCode(int source)
+    {
+        switch (dtb::state())
+        {
+            case dtb::kSearching: return kStSearching;
+            case dtb::kStarting: return kStStarting;
+            case dtb::kError: return kStUsbError;
+            case dtb::kStreaming:
+                if (source < 1 || source > 16) return kStAudioOnly;
+                return dtb::midi::state() == dtb::midi::kConnected ? kStConnected : kStNoMidi;
+            default: return kStStopped;
+        }
+    }
+
+    // The sample line: the name of the sample on the Digitakt track (Track sources only).
+    static std::string sampleText(int source)
+    {
+        if (source < 1 || source > 16) return " ";
+        char name[dtb::midi::kNameMax];
+        if (!dtb::midi::sampleName(source - 1, name, sizeof name, nullptr)) return " ";
+        return name;
+    }
+
+    void ccValues(int* v) const
+    {
+        for (int i = 0; i < dtb::cc::kCount; ++i) v[i] = getInt(kFirstCc + i);
     }
 
     dtb::InstanceStats* slot_ = nullptr;
-    int maxBlock_ = 512;
-    bool synced_ = false;
-    double readPos_ = 0.0;
-    double errAvg_ = 0.0;
+    dtb::midi::Port* midi_ = nullptr;   // nullptr: all MIDI ports taken (32 instances)
+    dtb::NoteRouter notes_;
+    dtb::cc::Sender sender_;
+    bool notifyPending_[dtb::cc::kCount] = {};   // set from the Digitakt, not yet told to the MPC
+    int shownStatus_ = -1, shownSample_ = -1;    // what the MPC was last told the text lines are
+    int displayHold_ = 0;
+    int lastSource_ = -1;
+    int lastRead_ = -1;
+    dtb::StreamReader reader_;
     float gain_ = 1.0f;
 };
 

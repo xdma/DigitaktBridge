@@ -17,6 +17,8 @@
 #include <atomic>
 #include <cstdint>
 
+#include "timeline.h"
+
 namespace dtb {
 
 constexpr int kChannels   = 42;      // Digitakt II Overbridge outputs
@@ -62,6 +64,9 @@ struct InstanceStats
     std::atomic<uint32_t> resyncs{0};
     std::atomic<uint32_t> underruns{0};
     std::atomic<double>   samplePos{0};   // host transport samplePos, to learn how it behaves
+    std::atomic<double>   hostNanos{0};   // VstTimeInfo.nanoSeconds (asked with kVstNanosValid) ...
+    std::atomic<int>      hostFlags{0};   // ... and its flags: is it one value per host cycle?
+    std::atomic<double>   callTime{0};    // nowSeconds() at the same call
     std::atomic<uint32_t> blocks{0};
     std::atomic<int>      blockFrames{0};
 };
@@ -77,5 +82,10 @@ const float* ring();                 // kRingFrames * kChannels floats, interlea
 uint64_t written();                  // total frames written (acquire load)
 bool model(Model& out);              // false if no model yet
 double nowSeconds();                 // CLOCK_MONOTONIC
+
+// The read timeline every instance follows (timeline.h), and the latency it keeps:
+// the largest targetFrames any instance asks for (its slot's), at least `own`.
+Timeline& timeline();
+double sharedTarget(double own);
 
 } // namespace dtb

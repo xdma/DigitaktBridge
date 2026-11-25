@@ -1,0 +1,147 @@
+// test_cc.cpp - the Q-Link controls: what goes out, when, and what comes back.
+#include "cc_params.h"
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+using namespace dtb::cc;
+
+namespace {
+
+int g_failures = 0;
+void check(bool ok, const char* what)
+{
+    std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++g_failures;
+}
+
+struct Msg { int ch, cc, v; };
+struct Sink
+{
+    std::vector<Msg> got;
+    bool full = false;
+    bool cc(int ch, int c, int v) { if (full) return false; got.push_back({ch, c, v}); return true; }
+};
+
+int index(const char* id)
+{
+    for (int i = 0; i < kCount; ++i)
+        if (std::string(kDefs[i].id) == id) return i;
+    return -1;
+}
+
+constexpr int kBlock = 128;
+
+void blocks(Sender& s, const int* v, int ch, Sink& sink, int n)
+{
+    for (int i = 0; i < n; ++i) s.process(v, ch, kBlock, sink);
+}
+
+} // namespace
+
+int main()
+{
+    int v[kCount];
+    for (int i = 0; i < kCount; ++i) v[i] = kDefs[i].def;
+    const int freq = index("f_freq"), speed = index("l1_speed"), dest = index("l1_dest"), mute = index("mute");
+
+    Sender s;
+    Sink sink;
+    s.rebaseline(v);
+    blocks(s, v, 0, sink, 400);
+    check(sink.got.empty(), "load: nothing is sent while values stay put");
+
+    Sender fresh;
+    fresh.rebaseline(v);
+    v[freq] = 10;
+    blocks(fresh, v, 0, sink, 10);   // inside the 0.5 s quiet time (the MPC writing loaded values again)
+    check(sink.got.empty(), "quiet time after load: changes are absorbed, not sent");
+    v[freq] = 127;
+
+    v[freq] = 40;
+    blocks(s, v, 0, sink, 1);
+    check(sink.got.size() == 1 && sink.got[0].ch == 0 && sink.got[0].cc == 74 && sink.got[0].v == 40, "a turned knob sends its CC once");
+    blocks(s, v, 0, sink, 20);
+    check(sink.got.size() == 1, "an unchanged value is not sent again");
+
+    sink.got.clear();
+    for (int i = 0; i < 40; ++i) { v[freq] = 41 + i; s.process(v, 0, 32, sink); }   // a fast turn, 32-frame blocks
+    blocks(s, v, 0, sink, 10);
+    check(sink.got.size() <= 1 + 40 * 32 / Sender::kMinFrames + 1 && !sink.got.empty() && sink.got.back().v == 80,
+          "a fast turn is rate-limited and ends on the newest value");
+
+    sink.got.clear();
+    v[speed] = 8192 + 300;
+    blocks(s, v, 0, sink, 1);
+    check(sink.got.size() == 2 && sink.got[0].cc == 102 && sink.got[0].v == (8492 >> 7) && sink.got[1].cc == 58 && sink.got[1].v == (8492 & 127),
+          "hi-res LFO speed: MSB then LSB");
+
+    sink.got.clear();
+    v[dest] = 10;   // "Freq"
+    blocks(s, v, 0, sink, 1);
+    check(sink.got.size() == 1 && sink.got[0].cc == 105 && sink.got[0].v == 36, "LFO destination sends the Digitakt's code");
+
+    sink.got.clear();
+    v[mute] = 1;
+    blocks(s, v, 0, sink, 1);
+    check(sink.got.size() == 1 && sink.got[0].cc == 94 && sink.got[0].v == 127, "Mute on sends 127");
+
+    sink.got.clear();
+    v[freq] = 5;
+    s.process(v, 3, kBlock, sink);   // Source changed in the same block
+    blocks(s, v, 3, sink, 400);
+    check(sink.got.empty(), "a Source change sends nothing (the new track keeps its sound)");
+    s.process(v, 4, kBlock, sink);   // another switch ...
+    v[freq] = 7;
+    s.process(v, 4, kBlock, sink);   // ... and a quick turn right after it
+    check(sink.got.size() == 1 && sink.got[0].ch == 4 && sink.got[0].v == 7, "a turn right after a Source change reaches the new track");
+    sink.got.clear();
+    v[freq] = 5;
+    blocks(s, v, 3, sink, 400);
+    sink.got.clear();
+
+    v[freq] = 6;
+    blocks(s, v, -1, sink, 1);
+    check(sink.got.empty(), "no channel (Main): nothing is sent");
+    blocks(s, v, 3, sink, 400);
+    check(sink.got.empty(), "back on a track: still nothing for changes made meanwhile");
+
+    // The Digitakt's encoder: value and baseline both, so it is not sent back.
+    int value = -1;
+    const int i = s.inbound(74, 99, v, value);
+    check(i == freq && value == 99, "the Digitakt's filter encoder moves the Freq control");
+    v[freq] = value;
+    blocks(s, v, 3, sink, 5);
+    check(sink.got.empty(), "a value from the Digitakt is not sent back");
+
+    // Echo guard: right after we sent, the Digitakt's (late) echo is ignored.
+    v[freq] = 20;
+    blocks(s, v, 3, sink, 1);
+    check(s.inbound(74, 21, v, value) == -1, "within 50 ms of sending, the Digitakt's value is ignored");
+    blocks(s, v, 3, sink, 30);
+    check(s.inbound(74, 22, v, value) == freq, "after 50 ms it counts again");
+    v[freq] = 22;
+
+    // Hi-res from the Digitakt: MSB then LSB.
+    int vs = v[speed];
+    s.inbound(102, 70, v, vs);
+    v[speed] = vs;
+    s.inbound(58, 5, v, vs);
+    v[speed] = vs;
+    check(v[speed] == (70 << 7 | 5), "hi-res from the Digitakt: MSB then LSB make the value");
+    check(s.inbound(105, 36, v, value) == dest && value == 10, "an LFO destination code maps back to its choice");
+    check(s.inbound(105, 49, v, value) == -1, "an unknown destination code is ignored");
+    check(s.inbound(3, 64, v, value) == -1, "a CC DT Track has no control for is ignored");
+
+    sink.got.clear();
+    sink.full = true;
+    v[freq] = 90;
+    blocks(s, v, 3, sink, 1);
+    sink.full = false;
+    blocks(s, v, 3, sink, 5);
+    check(sink.got.size() == 1 && sink.got[0].v == 90, "a full ring: sent again on a later block");
+
+    std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
+    return g_failures ? 1 : 0;
+}
