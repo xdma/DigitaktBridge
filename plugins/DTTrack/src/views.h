@@ -28,12 +28,17 @@ static_assert(kLfoWaves == cc::kWaveCount, "one picture per LFO wave");
 inline int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 inline int steps(int v0_127, int n) { return clampi(v0_127, 0, 127) * n / 128; }
 
-// A signed amount (value - centre, over +-range) as one of `levels` (odd) levels, the middle one = 0.
+// A signed amount (value - centre, over +-range) as one of `levels` (odd) levels. Only the exact
+// centre is the middle (flat) level: any other amount shows at least one step, so a small depth
+// that is heard is also seen.
 inline int level(int value, int centre, int range, int levels)
 {
     const int half = levels / 2;
+    if (value == centre) return half;
     const double x = (double) (value - centre) / range * half;
-    return clampi((int) (x < 0 ? x - 0.5 : x + 0.5) + half, 0, levels - 1);
+    int n = (int) (x < 0 ? -x + 0.5 : x + 0.5);
+    if (n < 1) n = 1;
+    return clampi(half + (x < 0 ? -n : n), 0, levels - 1);
 }
 
 // SRC: the played window over the waveform, Start x Length.

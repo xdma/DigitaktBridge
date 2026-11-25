@@ -128,15 +128,15 @@ def views(index):
         "SRC": [
             text_label("SrcTitle", "Sample", "40 20 400 40"),
             strip("SrcWave", "view_src_wave.png", i["Level"], 40, 70),
-            strip("SrcWindow", "view_src_window.png", i["SrcView"], 40, 320),
+            strip("SrcWindow", "view_src_window.png", i["SrcView"], 40, 330),
             text_label("TuneTitle", "Tune", "40 400 120 50"),
             value_label("TuneValue", i["Tune"], "160 400 300 50"),
         ],
         "FLTR": [
-            text_label("FltTitle", "Filter", "40 60 400 40"),
-            strip("FltCurve", "view_fltr_curve.png", i["FltView"], 40, 110),
-            text_label("FEnvTitle", "Filter env", "840 60 400 40"),
-            strip("FltEnv", "view_fltr_env.png", i["FEnvView"], 840, 115),
+            text_label("FltTitle", "Filter", "80 110 400 40"),
+            strip("FltCurve", "view_fltr_curve.png", i["FltView"], 80, 160),
+            text_label("FEnvTitle", "Filter env", "800 110 400 40"),
+            strip("FltEnv", "view_fltr_env.png", i["FEnvView"], 800, 165),
         ],
         "AMP": [
             amp_envelope(i, "40 40 760 420"),
@@ -158,8 +158,8 @@ def views(index):
     }
     for n in (1, 2, 3):
         v["LFO%d" % n] = [
-            text_label("Lfo%dTitle" % n, "LFO %d" % n, "90 100 400 50"),
-            strip("Lfo%dWave" % n, "view_lfo.png", i["Lfo%dView" % n], 90, 180),
+            text_label("Lfo%dTitle" % n, "LFO %d" % n, "190 120 400 50"),
+            strip("Lfo%dWave" % n, "view_lfo.png", i["Lfo%dView" % n], 190, 190),
         ]
     return v
 

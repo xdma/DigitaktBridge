@@ -19,6 +19,9 @@ import zlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VIEWS_H = os.path.join(ROOT, "plugins", "DTTrack", "src", "views.h")
 MAX_STRIP_PX = 20480
+# The MPC decodes all strips once, shared by every instance (feasibility.md step 10): keep the total
+# small, since that memory is also the MPC's sample memory (Dima: about 120 MB).
+MEMORY_BUDGET_BYTES = 125_000_000
 
 BG = (0x14, 0x14, 0x15)
 GRID = (0x2c, 0x2c, 0x2e)
@@ -38,14 +41,14 @@ LFO_FRAMES = K["kLfoWaves"] * K["kLfoDepthLevels"] * K["kLfoSpeedSteps"]
 # file: (width, frame height, frames). make_skin.py places them.
 STRIPS = {
     "view_src_wave.png": (1200, 240, 16),
-    "view_src_window.png": (1200, 56, K["kSrcStartSteps"] * K["kSrcLengthSteps"]),
-    "view_fltr_curve.png": (780, 150, K["kFltrFreqSteps"] * K["kFltrResoSteps"]),
-    "view_fltr_env.png": (420, 140, K["kFenvDepthLevels"] * K["kFenvDecaySteps"]),
+    "view_src_window.png": (1200, 24, K["kSrcStartSteps"] * K["kSrcLengthSteps"]),
+    "view_fltr_curve.png": (560, 110, K["kFltrFreqSteps"] * K["kFltrResoSteps"]),
+    "view_fltr_env.png": (320, 100, K["kFenvDepthLevels"] * K["kFenvDecaySteps"]),
     "view_amp_pan.png": (420, 60, 33),
     "view_amp_vol.png": (420, 60, 33),
     "view_fx_bar.png": (110, 260, 33),
     "view_fx_drive.png": (420, 260, 16),
-    "view_lfo.png": (1100, 100, LFO_FRAMES),
+    "view_lfo.png": (900, 64, LFO_FRAMES),
 }
 
 
@@ -161,12 +164,12 @@ def src_window(w, h, i, n):
     s, l = divmod(i, K["kSrcLengthSteps"])
     start = s / K["kSrcStartSteps"]
     end = start + (1.0 - start) * (l + 1) / K["kSrcLengthSteps"]
-    y0, y1 = h // 2 - 8, h // 2 + 8
+    y0, y1 = h // 2 - 5, h // 2 + 5
     img.rect(0, y0, w, y1, GRID)
     xs, xe = int(start * (w - 1)), max(int(start * (w - 1)) + 2, int(end * (w - 1)))
     img.rect(xs, y0, xe, y1, LINE, 0.55)
     for x in (xs, xe - 1):
-        img.rect(x - 1, 4, x + 2, h - 4, LINE)
+        img.rect(x - 1, 0, x + 2, h, LINE)
     return img
 
 

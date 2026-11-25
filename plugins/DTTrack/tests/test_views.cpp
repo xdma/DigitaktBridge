@@ -40,6 +40,11 @@ int main()
     check(depthLevel(lfoFrame(0, 0, 8192)) == 0 && depthLevel(lfoFrame(0, 16383, 8192)) == 8,
           "lfo_centre: depth extremes -> levels 0 and 8");
 
+    check(filterEnvFrame(65, 0) / kFenvDecaySteps == 5 && filterEnvFrame(63, 0) / kFenvDecaySteps == 3,
+          "small_depth_not_flat: Env Depth +-1 is level 3/5, not the flat line");
+    check(depthLevel(lfoFrame(0, 8193, 8192)) == 5 && depthLevel(lfoFrame(0, 8191, 8192)) == 3,
+          "small_depth_not_flat: LFO Depth +-1 is level 3/5, not the flat line");
+
     const int count = kLfoWaves * kLfoDepthLevels * kLfoSpeedSteps;
     bool inRange = true;
     for (int w = 0; w < kLfoWaves; ++w)
