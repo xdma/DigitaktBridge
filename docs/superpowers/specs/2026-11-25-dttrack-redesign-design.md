@@ -121,9 +121,9 @@ Indices 0-41 keep their ids and meaning, except:
   that **changes** its value (old chunk, program, host, automation) sets the source set to exactly that one source
   (write-through in `parameterChanged`, comparing with the last value it saw). A write of the same value does
   nothing: the MPC writes loaded values again shortly after a project load (`cc_params.h`), and a stale Source
-  written again must not collapse a saved set. When the user's set is exactly one source s, Source is set to s
-  quietly (no write-through, no notification), so it stays meaningful; with several sources it keeps its last
-  value. In a new chunk Source comes first and the 21 toggle ids that follow it win.
+  written again must not collapse a saved set. Source is never written by the plugin itself (a quiet sync would
+  race with a chunk load, whose toggles pass through single-source states). In a new chunk Source comes first and
+  the 21 toggle ids that follow it win.
   Known edge (accepted): loading an old preset, or picking a program, whose Source equals the instance's current
   stale Source while the instance plays several sources leaves the set as it is.
 - **36-41** (`d_src` .. `d_lfo3`, the pictures' frames): inert placeholders. Same ids, not automatable, never set
@@ -166,8 +166,11 @@ The source index order is the Overbridge pair order of `bridge.h` (0 Main, 1-16 
 - `StreamReader` gets a summing mode: for one output pair, a list of up to 21 source pairs with a gain each.
   Per frame the four Hermite taps are read once per position (as now) and, since Hermite is linear, the selected
   channels' taps are weighted and summed first and interpolated once per side (about 8 multiply-adds per source
-  per frame). One generalised `process()`: per output pair, a list of (source, weight); DT Multi
-  (`plugins/DTMulti`, a retired probe that shares `reader.h`) uses it with one source per pair and must still build.
+  per frame). One `process()` for one output pair and a source mask; DT Multi (`plugins/DTMulti`, a
+  retired probe that shares `reader.h`) uses two readers, one per output pair, the slot passed to one only, and
+  must still build. The reader steps the shared timeline every block, also with an empty mask; it is silent once
+  the mask is empty and every weight has faded to 0; starting from silence, weights snap to their targets (the
+  start fade does the fading).
   The list of active sources is built once per block; weights ramp per frame only while they move.
 - Each source has its own gain ramp: turning a source on fades it in over `kFadeFrames` (5 ms), turning it off
   fades it out; the read position does not change. Resync crossfades (old position to new) stay as they are and
