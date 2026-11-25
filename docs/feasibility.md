@@ -197,3 +197,28 @@ both pairs, so they are sample-aligned). Outputs 1-2 = Source A, 3-4 = Source B;
   core each), so 16 instances stay cheap.
 - Do not load DT Track and DT Multi together: each has its own USB connection and only one can own the
   Digitakt. Each writes its own status file (`/tmp/dttrack-status.txt`, `/tmp/dtmulti-status.txt`).
+
+## Step 6: MIDI to the Digitakt II from the MPC, `dtmidi` probe (2026-11-25)
+
+Probe: `probes/dtmidi/` (the plugin's `alsa_dl` and `elektron_sysex` code), run over SSH next to the running MPC
+app and the old DT Track. Digitakt II OS 1.17, MIDI CONFIG as in `plugins/DTTrack/README.md`.
+
+- The Digitakt II is ALSA sequencer client 24 ("Elektron Digitakt II", port 0). The MPC app (client 129) is
+  subscribed to it in both directions; a second client can still connect and send and receive.
+- Notes and CCs reach the Digitakt (heard on track 1: note 60, CC 74 sweep), while DT Track streams audio.
+- Encoders come out as CCs on the track's channel: track 1's filter encoder sent CC 74 on channel 1, one
+  message per ~33 ms while turning, repeats of the same value included.
+- **The Digitakt does not echo CCs it receives.** 30 CC 74 sent while nobody touched it: 0 came back, also to an
+  independent listener. (A first run counted 74 "echoes": that was Dima turning the encoder.) DT Track's 50 ms
+  echo guard stays as a safety net.
+- SysEx: ping 10.7 ms, device id 42, OS 1.17; the RAM read of 16 tracks' sample slots is 11426 bytes and takes
+  257 ms; all 16 sample names read.
+- Reconnect: unplugging the Digitakt removes client 24; `dtmidi soak` reconnected on its own when it came back
+  (~9 s later, client 24 again), 0 failed SysEx rounds otherwise. Removing and re-adding DT Track did not
+  disturb the MIDI client. The old DT Track's audio came back after the replug (52 underruns during the gap,
+  none after).
+- **SysEx reads load the Digitakt visibly**: with a 16-track RAM read every 2 s (`soak`), the Digitakt's LEDs
+  lagged behind its sound about once per bar; the audio itself was fine. It stopped when the probe stopped.
+  DT Track v2 polls the same read every 5 s (`midi.h`, `kSamplesEveryMs`), so it would cause the same
+  hiccups less often.
+- Not checked yet: whether the MPC records or passes on the Digitakt's encoder CCs on the DT Track MPC track.
