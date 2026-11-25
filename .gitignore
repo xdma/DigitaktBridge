@@ -6,3 +6,4 @@ plugins/*/dist/
 vendor/
 .DS_Store
 __pycache__/
+.superpowers/

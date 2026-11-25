@@ -4,7 +4,7 @@
 // Outputs 1-2 play Source A, outputs 3-4 play Source B. On the MPC each output
 // pair can be routed to its own mixer channel (submix), where MPC effects go.
 //
-// Both pairs are read by ONE StreamReader, so they are sample-aligned.
+// One StreamReader per pair; the shared read timeline keeps them sample-aligned.
 // Do not load DT Track and DT Multi at the same time: each has its own USB
 // connection and only one can own the Digitakt.
 //
@@ -52,13 +52,13 @@ public:
 
     void prepare(double, int maxBlockSize) override
     {
-        reader_.prepare(maxBlockSize);
+        for (dtb::StreamReader& r : readers_) r.prepare(maxBlockSize);
         reset();
     }
 
     void reset() override
     {
-        reader_.reset();
+        for (dtb::StreamReader& r : readers_) r.reset();
         for (float& g : gains_) g = dbToGain(get(kVolume));
     }
 
@@ -70,14 +70,18 @@ public:
             mpc::clamp(getInt(kSourceA), 0, dtb::kNumSources - 1),
             mpc::clamp(getInt(kSourceB), 0, dtb::kNumSources - 1)};
         const float g = dbToGain(get(kVolume));
-        const float targets[kPairs] = {g, g};
+
         if (slot_)
         {
-            slot_->source.store(sources[0], std::memory_order_relaxed);
+            slot_->sourceMask.store((1u << sources[0]) | (1u << sources[1]), std::memory_order_relaxed);
             slot_->blocks.fetch_add(1, std::memory_order_relaxed);
             slot_->blockFrames.store(ctx.numFrames, std::memory_order_relaxed);
         }
-        reader_.process(slot_, sources, pairs, ctx.outputs, ctx.numFrames, get(kExtra), gains_, targets);
+        // One reader per output pair; the shared timeline keeps them sample-aligned. Only the first
+        // counts into the slot's statistics.
+        for (int p = 0; p < pairs; ++p)
+            readers_[p].process(p == 0 ? slot_ : nullptr, 1u << sources[p], ctx.outputs[2 * p], ctx.outputs[2 * p + 1],
+                                ctx.numFrames, get(kExtra), &gains_[p], g);
     }
 
 private:
@@ -96,7 +100,7 @@ private:
     }
 
     dtb::InstanceStats* slot_ = nullptr;
-    dtb::StreamReader reader_;
+    dtb::StreamReader readers_[kPairs];
     float gains_[kPairs] = {1.0f, 1.0f};
 };
 

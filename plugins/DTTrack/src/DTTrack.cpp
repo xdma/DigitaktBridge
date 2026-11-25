@@ -30,10 +30,14 @@
 #include "midi.h"
 #include "notes.h"
 #include "cc_params.h"
-#include "views.h"
+#include "source_set.h"
+#include "status_text.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -44,37 +48,21 @@ enum ParamIndex
     kExtra,
     kTranspose,
     kFirstCc,                                     // the legacy Digitakt controls (cc_params.h), in table order
-    kStatus = kFirstCc + dtb::cc::kLegacyCount,   // display only: the connection, as text (statusText)
+    kStatus = kFirstCc + dtb::cc::kLegacyCount,   // display only: the connection, as text (status_text.h)
     kSample,              // display only: the track's sample name
     kRead,                // MAIN's Read button: every change reads the sample names again
     kFirstLfo3,           // the controls after cc::kLegacyCount (LFO3), in table order
     kAfterControls = kFirstLfo3 + dtb::cc::kCount - dtb::cc::kLegacyCount,
-    kFirstFrame = kAfterControls,   // hidden: the pictures' frames (views.h), SrcView..Lfo3View
-    kAfterFrames = kFirstFrame + dtb::views::kFrameParams,
+    kFirstFrame = kAfterControls,   // retired: the old pictures' frames, SrcView..Lfo3View (inert placeholders)
+    kAfterFrames = kFirstFrame + 6,
+    kFirstSrc = kAfterFrames,       // the source set: one on/off per Overbridge pair (source_set.h), touch only
+    kAfterSrc = kFirstSrc + dtb::kNumSources,
+    kMidi = kAfterSrc,              // which Digitakt track MIDI goes to: Auto, Off, Track 1-16
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
     kNumParams
 };
-
-// What the status line says (kStatus's value).
-enum StatusCode : int
-{
-    kStStopped = 0, kStSearching, kStStarting, kStUsbError, kStConnected, kStNoMidi, kStAudioOnly, kNumStatus
-};
-const char* statusText(int code)
-{
-    static const char* kText[kNumStatus] = {
-        "Not running",
-        "Looking for the Digitakt (USB)",
-        "Starting Overbridge...",
-        "USB error: replug the Digitakt",
-        "Connected",
-        "Connected, MIDI port not found",
-        "Connected (audio only)",
-    };
-    return code >= 0 && code < kNumStatus ? kText[code] : " ";
-}
 
 constexpr float kDefaultExtraMs = 4.0f;
 constexpr int kMaxNotifications = 24;     // parameter changes told to the MPC per block (Kolo's finding)
@@ -96,26 +84,45 @@ public:
         addParam(mpc::floatParam("extra", "Extra", 0.0f, 20.0f, kDefaultExtraMs, "ms", 1));
         addParam(mpc::intParam("transpose", "Transpose", -36, 36, 0, "st"));
         for (int i = 0; i < dtb::cc::kLegacyCount; ++i) addParam(ccParam(dtb::cc::kDefs[i]));
-        addParam(displayParam("d_status", "Status", kNumStatus - 1));
+        addParam(displayParam("d_status", "Status", dtb::status::kNumMsg * 32 - 1));
         addParam(displayParam("d_sample", "Sample", 1023));
         mpc::Param read = mpc::boolParam("read", "Read", false);
         read.automatable = false;
         addParam(read);
         for (int i = dtb::cc::kLegacyCount; i < dtb::cc::kCount; ++i) addParam(ccParam(dtb::cc::kDefs[i]));
         {
-            using namespace dtb::views;
-            const char* ids[kFrameParams] = {"d_src", "d_fcurve", "d_fenv", "d_lfo1", "d_lfo2", "d_lfo3"};
-            const char* names[kFrameParams] = {"SrcView", "FltView", "FEnvView", "Lfo1View", "Lfo2View", "Lfo3View"};
-            const int lfo = kLfoWaves * kLfoDepthLevels * kLfoSpeedSteps;
-            const int counts[kFrameParams] = {kSrcStartSteps * kSrcLengthSteps, kFltrFreqSteps * kFltrResoSteps,
-                                              kFenvDepthLevels * kFenvDecaySteps, lfo, lfo, lfo};
-            for (int i = 0; i < kFrameParams; ++i) addParam(displayParam(ids[i], names[i], counts[i] - 1));
+            // The pictures' frame parameters (2026-11-25, retired the same day): kept so saved projects keep
+            // their indices; never set, never told to the host. Ranges as they were.
+            const char* ids[6] = {"d_src", "d_fcurve", "d_fenv", "d_lfo1", "d_lfo2", "d_lfo3"};
+            const char* names[6] = {"SrcView", "FltView", "FEnvView", "Lfo1View", "Lfo2View", "Lfo3View"};
+            const int counts[6] = {256, 128, 144, 189, 189, 189};
+            for (int i = 0; i < 6; ++i) addParam(displayParam(ids[i], names[i], counts[i] - 1));
+        }
+        {
+            // Named "Src ..." because Delay, Reverb and Chorus are already the FX sends' names.
+            static const char* ids[dtb::kNumSources] = {"src_main", "src_t1", "src_t2", "src_t3", "src_t4", "src_t5",
+                "src_t6", "src_t7", "src_t8", "src_t9", "src_t10", "src_t11", "src_t12", "src_t13", "src_t14", "src_t15",
+                "src_t16", "src_delay", "src_reverb", "src_chorus", "src_input"};
+            static const char* names[dtb::kNumSources] = {"Src Main", "Src 1", "Src 2", "Src 3", "Src 4", "Src 5",
+                "Src 6", "Src 7", "Src 8", "Src 9", "Src 10", "Src 11", "Src 12", "Src 13", "Src 14", "Src 15",
+                "Src 16", "Src Delay", "Src Reverb", "Src Chorus", "Src Input"};
+            for (int s = 0; s < dtb::kNumSources; ++s)
+            {
+                mpc::Param p = mpc::boolParam(ids[s], names[s], s == 1);
+                p.automatable = false;
+                addParam(p);
+            }
+            std::vector<std::string> midi = {"Auto", "Off"};
+            for (int i = 1; i <= 16; ++i) midi.push_back("Track " + std::to_string(i));
+            addParam(mpc::choiceParam("midi", "MIDI", midi, 0));
         }
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
 
         static_assert(kStatus == 29 && kRead == 31 && kFirstLfo3 == 32, "parameter order is append-only");
+        static_assert(kFirstFrame == 36 && kFirstSrc == 42 && kMidi == 63, "parameter order is append-only");
+        static_assert(dtb::kNumSources == dtb::sources::kNumSources, "one toggle per Overbridge pair");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
         addProgram("Main", {0, 0, kDefaultExtraMs, 0});
 
@@ -151,8 +158,24 @@ public:
         sender_.rebaseline(v);
         for (bool& p : notifyPending_) p = false;
         shownStatus_ = shownSample_ = -1;   // tell the MPC both lines again ...
-        for (int& f : shownFrame_) f = -1;
         displayHold_ = kLoadHoldFrames;     // ... and once more after the MPC's load hold
+    }
+
+    // The source set's rules (source_set.h). Called on every write, from any thread: atomics only.
+    //  - legacy Source (old projects, programs, old automation): a CHANGED value makes the set that one
+    //    source. The same value written again does nothing: the MPC writes the loaded values again
+    //    shortly after a project load, and a stale Source must not collapse a saved set.
+    //  - a toggle turned on: Main exclusive. Turning off needs nothing (so the re-entrant set()s end).
+    void parameterChanged(int index, float plain) override
+    {
+        if (index == kSource)
+        {
+            const int s = mpc::clamp((int) std::lround(plain), 0, dtb::kNumSources - 1);
+            if (lastLegacySource_.exchange(s) == s) return;
+            applyMask(1u << s);
+        }
+        else if (index >= kFirstSrc && index < kAfterSrc && plain >= 0.5f)
+            applyMask(dtb::sources::turnOn(currentMask(), index - kFirstSrc));
     }
 
     // Bipolar controls read as -64..63 (hi-res: -64.0..63.9), like on the Digitakt.
@@ -162,17 +185,17 @@ public:
         // there (the value only tells the MPC to ask again).
         if (index == kStatus)
         {
-            out = statusText(statusCode(mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1)));
+            out = dtb::status::text(statusNow(playedMask(), currentMidiTrack()));
             return true;
         }
-        if (index >= kFirstFrame && index < kAfterFrames)   // a picture's frame: no text (none a saved state could make stale)
+        if (index >= kFirstFrame && index < kAfterFrames)   // a retired frame parameter: no text
         {
             out = " ";
             return true;
         }
         if (index == kSample)
         {
-            out = sampleText(mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1));
+            out = sampleText(getInt(kMidi), playedMask(), currentMidiTrack());
             return true;
         }
         const int control = controlOf(index);
@@ -192,11 +215,16 @@ public:
         const int n = ctx.numFrames;
         float* outL = ctx.outputs[0];
         float* outR = ctx.numOutputs > 1 ? ctx.outputs[1] : outL;   // (mono host: L gets R)
-        const int source = mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1);
+        // The source set. Main and others together only if writes from two threads crossed: play the
+        // others. process() never writes the toggles itself (a decision taken here can be stale by the
+        // time it lands, and would race with the rule being applied); the next tap makes them consistent.
+        const uint32_t pads = currentMask();
+        const uint32_t mask = dtb::sources::sanitize(pads);
+        const int channel = dtb::sources::midiTrack(mask, getInt(kMidi));
 
         if (slot_)
         {
-            slot_->source.store(source, std::memory_order_relaxed);
+            slot_->sourceMask.store(mask, std::memory_order_relaxed);
             slot_->samplePos.store(ctx.transport.samplePos, std::memory_order_relaxed);
             slot_->blocks.fetch_add(1, std::memory_order_relaxed);
             slot_->blockFrames.store(n, std::memory_order_relaxed);
@@ -215,8 +243,7 @@ public:
             }
         }
 
-        // Notes from the MPC track to the Digitakt track this instance plays.
-        const int channel = source >= 1 && source <= 16 ? source - 1 : -1;
+        // Notes from the MPC track to the Digitakt track MIDI goes to.
         if (midi_) midi_->setChannel(channel);
         PortSink sink{midi_};
         notes_.update(channel, getInt(kTranspose), ctx.transport.valid && ctx.transport.playing, sink);
@@ -253,25 +280,40 @@ public:
                 ++told;
             }
 
-        // The two text lines: tell the MPC when what they say changes.
-        // Sample names are read on connect, on a Source change and on Read; never by
-        // polling (each read makes the Digitakt's LEDs lag, midi.h).
-        const int read = getInt(kRead);
-        if (source != lastSource_ || read != lastRead_)
+        // The pads: tell the MPC every toggle whose value it was not told yet (rules and loads change
+        // them without the host knowing), within this block's budget; the rest next block.
+        for (int s = 0; s < dtb::kNumSources && told < kMaxNotifications; ++s)
         {
-            lastSource_ = source;
+            const int on = (int) ((pads >> s) & 1u);
+            if (toldSrc_[s] == on) continue;
+            notifyHostParameterChanged(kFirstSrc + s);
+            toldSrc_[s] = on;
+            ++told;
+        }
+
+        // The two text lines: tell the MPC when what they say changes.
+        // Sample names are read on connect and on Read only; never by polling, never on a source or
+        // MIDI-track change (each read makes the Digitakt's LEDs lag, midi.h).
+        const int read = getInt(kRead);
+        if (read != lastRead_)
+        {
+            if (lastRead_ >= 0) dtb::midi::requestSamples();
             lastRead_ = read;
-            dtb::midi::requestSamples();
         }
         if (displayHold_ > 0 && (displayHold_ -= n) <= 0)
         {
             shownStatus_ = shownSample_ = -1;
-            for (int& f : shownFrame_) f = -1;
+            for (int& v : toldSrc_) v = -1;
         }
-        const int status = statusCode(source);
+        const int status = dtb::status::code(statusNow(mask, channel));
         uint32_t serial = 0;
         if (channel >= 0) dtb::midi::sampleName(channel, nullptr, 0, &serial);
-        const int sampleKey = (int) ((serial * 32u + (uint32_t) source) & 1023u);
+        // What the sample line depends on: the name (its serial) and which case it shows.
+        const int midiChoice = getInt(kMidi);
+        const uint32_t tracks = mask & dtb::sources::kTracks;
+        const uint32_t lineCase = channel >= 0 ? (uint32_t) channel + 1 : midiChoice == 1 ? 17u
+                                  : (tracks & (tracks - 1)) ? 18u : 0u;
+        const int sampleKey = (int) ((serial * 32u + lineCase) & 1023u);
         if (status != shownStatus_ && told < kMaxNotifications)
         {
             set(kStatus, (float) status);
@@ -286,25 +328,13 @@ public:
             shownSample_ = sampleKey;
             ++told;
         }
-        // The pictures: a frame the MPC was not told yet is told now, or in a later block
-        // when this one's notifications are used up.
-        const dtb::views::Frames fr = dtb::views::compute(v);
-        const int frames[dtb::views::kFrameParams] = {fr.src, fr.fltrCurve, fr.fltrEnv, fr.lfo[0], fr.lfo[1], fr.lfo[2]};
-        for (int i = 0; i < dtb::views::kFrameParams && told < kMaxNotifications; ++i)
-            if (frames[i] != shownFrame_[i])
-            {
-                set(kFirstFrame + i, (float) frames[i]);
-                notifyHostParameterChanged(kFirstFrame + i);
-                shownFrame_[i] = frames[i];
-                ++told;
-            }
-
         float* outs[2] = {outL, outR};
         float targetGain = dbToGain(get(kVolume));
 #ifdef DTTRACK_TEST_INVERT
         if (getBool(kInvert)) targetGain = -targetGain;
 #endif
-        reader_.process(slot_, &source, 1, outs, n, get(kExtra), &gain_, &targetGain);
+        (void) outs;
+        reader_.process(slot_, mask, outL, outR, n, get(kExtra), &gain_, targetGain);
     }
 
 private:
@@ -366,27 +396,38 @@ private:
         return p;
     }
 
-    static int statusCode(int source)
+    // The status line now (any thread: atomics only).
+    dtb::status::Status statusNow(uint32_t mask, int midiTrack) const
     {
-        switch (dtb::state())
-        {
-            case dtb::kSearching: return kStSearching;
-            case dtb::kStarting: return kStStarting;
-            case dtb::kError: return kStUsbError;
-            case dtb::kStreaming:
-                if (source < 1 || source > 16) return kStAudioOnly;
-                return dtb::midi::state() == dtb::midi::kConnected ? kStConnected : kStNoMidi;
-            default: return kStStopped;
-        }
+        const uint32_t others = slot_ ? slot_->othersMask.load(std::memory_order_relaxed) : 0;
+        return dtb::status::compute((int) dtb::state(), dtb::midi::state() == dtb::midi::kConnected, midiTrack, mask, others);
     }
 
-    // The sample line: the name of the sample on the Digitakt track (Track sources only).
-    static std::string sampleText(int source)
+    // The sample line: the MIDI track's sample name, or why no MIDI goes out.
+    static std::string sampleText(int midiChoice, uint32_t mask, int midiTrack)
     {
-        if (source < 1 || source > 16) return " ";
         char name[dtb::midi::kNameMax];
-        if (!dtb::midi::sampleName(source - 1, name, sizeof name, nullptr)) return " ";
-        return name;
+        const bool known = midiTrack >= 0 && dtb::midi::sampleName(midiTrack, name, sizeof name, nullptr);
+        return dtb::status::sampleLine(midiChoice, mask, midiTrack, known ? name : nullptr);
+    }
+
+    uint32_t currentMask() const
+    {
+        uint32_t m = 0;
+        for (int s = 0; s < dtb::kNumSources; ++s)
+            if (getBool(kFirstSrc + s)) m |= 1u << s;
+        return m;
+    }
+    uint32_t playedMask() const { return dtb::sources::sanitize(currentMask()); }
+    int currentMidiTrack() const { return dtb::sources::midiTrack(playedMask(), getInt(kMidi)); }
+
+    // Set the toggles to `m`: offs first, then ons (an on re-enters parameterChanged).
+    void applyMask(uint32_t m)
+    {
+        for (int s = 0; s < dtb::kNumSources; ++s)
+            if (!((m >> s) & 1u) && getBool(kFirstSrc + s)) set(kFirstSrc + s, 0.0f);
+        for (int s = 0; s < dtb::kNumSources; ++s)
+            if (((m >> s) & 1u) && !getBool(kFirstSrc + s)) set(kFirstSrc + s, 1.0f);
     }
 
     void ccValues(int* v) const
@@ -401,11 +442,11 @@ private:
     bool notifyPending_[dtb::cc::kCount] = {};   // set from the Digitakt, not yet told to the MPC
     int shownStatus_ = -1, shownSample_ = -1;    // what the MPC was last told the text lines are
     int displayHold_ = 0;
-    int lastSource_ = -1;
     int lastRead_ = -1;
-    int shownFrame_[dtb::views::kFrameParams] = {-1, -1, -1, -1, -1, -1};   // what the MPC was last told
     dtb::StreamReader reader_;
     float gain_ = 1.0f;
+    std::atomic<int> lastLegacySource_{1};  // the legacy Source as last seen (its default: Track 1)
+    int toldSrc_[dtb::kNumSources] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 };
 
 MPC_PLUGIN_ENTRY(DTTrack)

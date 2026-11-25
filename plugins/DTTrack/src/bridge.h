@@ -57,7 +57,8 @@ struct Model
 struct InstanceStats
 {
     std::atomic<int>      used{0};
-    std::atomic<int>      source{0};
+    std::atomic<uint32_t> sourceMask{0};  // the Overbridge pairs this instance sums (bit s = pair s)
+    std::atomic<uint32_t> othersMask{0};  // the pairs the other live instances sum (the manager thread, once a second)
     std::atomic<float>    lagFrames{0};   // stream frames between the read position and the newest frame
     std::atomic<float>    targetFrames{0};
     std::atomic<double>   ratio{0};
@@ -87,5 +88,10 @@ double nowSeconds();                 // CLOCK_MONOTONIC
 // the largest targetFrames any instance asks for (its slot's), at least `own`.
 Timeline& timeline();
 double sharedTarget(double own);
+
+#if !defined(__linux__)
+// Desktop builds only (tests): the state the stub bridge reports.
+void testSetState(State s);
+#endif
 
 } // namespace dtb

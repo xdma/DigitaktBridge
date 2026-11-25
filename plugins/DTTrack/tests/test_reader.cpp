@@ -88,14 +88,18 @@ struct Rig
         advance(jump);
         return play(source);
     }
+    bool blockMask(uint32_t mask)
+    {
+        advance();
+        return playMask(mask);
+    }
 
     // This instance's process() within the current cycle.
-    bool play(int source)
+    bool play(int source) { return playMask(1u << source); }
+    bool playMask(uint32_t mask)
     {
         float l[kBlock] = {}, r[kBlock] = {};
-        float* outs[2] = {l, r};
-        const float target = 1.0f;
-        const bool played = reader.process(&slot, &source, 1, outs, kBlock, extra, &gain, &target);
+        const bool played = reader.process(&slot, mask, l, r, kBlock, extra, &gain, 1.0f);
         out.insert(out.end(), l, l + kBlock);
         ++blocks;
         return played;
@@ -397,6 +401,100 @@ void testUnevenCallSpacing()
 
 } // namespace
 
+// Noise in pairs 1 and 2: three readers on one timeline; {1,2} is {1} + {2}, sample for sample (1e-6).
+void testSumTwoSources()
+{
+    reset();
+    fillNoise();
+    Rig both, one, two;
+    bool same = true;
+    for (int i = 0; i < 20; ++i)
+    {
+        advance();
+        both.playMask(0b110);
+        one.playMask(0b010);
+        two.playMask(0b100);
+    }
+    for (size_t i = 0; i < both.out.size(); ++i)
+        same &= std::fabs(both.out[i] - (one.out[i] + two.out[i])) < 1e-6f;
+    check(same && both.blocks == 20, "sum_two_sources: {1,2} equals {1} + {2}");
+}
+
+// DC +1 in pairs 1 and 3: turning 3 on and off fades, no jump.
+void testToggleFades()
+{
+    reset();
+    fill(1, 0, dtb::kRingFrames, [](uint64_t) { return 1.0f; });
+    fill(3, 0, dtb::kRingFrames, [](uint64_t) { return 1.0f; });
+    Rig rig;
+    for (int i = 0; i < 6; ++i) rig.blockMask(0b0010);
+    const float stepLimit = 1.5f / dtb::StreamReader::kFadeFrames;
+    size_t at = rig.out.size();
+    for (int i = 0; i < 6; ++i) rig.blockMask(0b1010);
+    check(maxStep(rig.out, at - 1, rig.out.size()) <= stepLimit && std::fabs(rig.out.back() - 2.0f) < 1e-3f,
+          "toggle_on_fades: a source turned on fades in, the sum reaches 2");
+    at = rig.out.size();
+    for (int i = 0; i < 6; ++i) rig.blockMask(0b1000);
+    check(maxStep(rig.out, at - 1, rig.out.size()) <= stepLimit && std::fabs(rig.out.back() - 1.0f) < 1e-3f,
+          "toggle_off_fades: a source turned off fades out");
+    at = rig.out.size();
+    for (int i = 0; i < 6; ++i) rig.blockMask(0);
+    check(maxStep(rig.out, at - 1, rig.out.size()) <= stepLimit && rig.out.back() == 0.0f,
+          "toggle_to_empty_fades: the last source fades out to silence");
+}
+
+// Every pair DC 0.05: all 21 at once sum to 1.05.
+void testSumAllSources()
+{
+    reset();
+    for (int s = 0; s < dtb::kNumSources; ++s) fill(s, 0, dtb::kRingFrames, [](uint64_t) { return 0.05f; });
+    Rig rig;
+    for (int i = 0; i < 8; ++i) rig.blockMask((1u << dtb::kNumSources) - 1);
+    bool finite = true;
+    for (float v : rig.out) finite &= std::isfinite(v);
+    check(finite && std::fabs(rig.out.back() - 1.05f) < 1e-3f, "sum_all_sources: 21 sources sum to 1.05");
+}
+
+void testEmptyMask()
+{
+    reset();
+    fillDc();
+    Rig rig;
+    bool silent = true;
+    for (int i = 0; i < 4; ++i) silent &= !rig.blockMask(0);
+    for (float v : rig.out) silent &= v == 0.0f;
+    check(silent, "empty_mask_silent: no source, no sound");
+    const size_t at = rig.out.size();
+    for (int i = 0; i < 6; ++i) rig.blockMask(0b10);
+    check(std::fabs(rig.out[at]) < 0.02f && maxStep(rig.out, at, rig.out.size()) <= 1.5f / dtb::StreamReader::kFadeFrames &&
+              std::fabs(rig.out.back() - 1.0f) < 1e-3f,
+          "empty_mask_silent: then a source fades in from silence");
+}
+
+// A reader that goes empty for a while keeps its place on the shared timeline.
+void testEmptyThenRejoinAligned()
+{
+    reset();
+    fillNoise();
+    Rig a, b;
+    for (int i = 0; i < 10; ++i) { advance(); a.play(1); b.play(1); }
+    for (int i = 0; i < 5; ++i) { advance(); a.play(1); b.playMask(0); }
+    bool same = true;
+    for (int i = 0; i < 10; ++i)
+    {
+        // b now runs 0.25 block earlier in the cycle than a: rejoining by the time guess would put it
+        // one block behind (timeline.h), staying in step does not.
+        advance();
+        const double early = 0.25 * kBlock / 44100.0;
+        g_now -= early;
+        b.play(1);
+        g_now += early;
+        a.play(1);
+        if (i >= 3 && !sameLastBlock(a, b)) same = false;
+    }
+    check(same, "empty_then_rejoin_aligned: back in step with the other reader");
+}
+
 int main()
 {
     testFadeInAtStart();
@@ -412,6 +510,11 @@ int main()
     testTargetChangeJumps();
     testModelReadFailureLocal();
     testUnevenCallSpacing();
+    testSumTwoSources();
+    testToggleFades();
+    testSumAllSources();
+    testEmptyMask();
+    testEmptyThenRejoinAligned();
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

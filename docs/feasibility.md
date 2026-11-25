@@ -305,3 +305,37 @@ Normal build of `feat/dttrack-views`: pages MAIN, SRC, FLTR, AMP, FX, LFO1, LFO2
   once for all instances: with the first version (211 MB of strips, about 3 bytes a pixel) `Shmem` grew by
   214 MB with one instance and by 0 more with four. Dima chose smaller pictures: now 119 MB of strips,
   `Shmem` +124 MB, `MemAvailable` −107 MB. `tools/test_make_views.py` keeps the total under 125 MB.
+
+## Step 11: new look and source sets on the MPC (2026-11-25)
+
+Branch `max/dttrack-redesign-a3c364`: the pictures are gone, DT Track has its own knobs and abstract page
+backgrounds, and each instance plays any set of Overbridge pairs, summed (design:
+`docs/superpowers/specs/2026-11-25-dttrack-redesign-design.md`).
+
+Skin facts found with a throwaway spike (`spike/dttrack-redesign`), MPC OS 3.10.1 on the Live III:
+- An `Image` (`Regular`) is drawn at its native size, not scaled to its bounds (the UI reference says scaled):
+  backgrounds are 1280 x 628.
+- A `Label` of type `Text` is not drawn at all (top level, handle `Data` or `Invalid`). `Name` and `Value` labels
+  are. Fixed text (title, page names, "by Shostak", pad captions) is baked into the pictures
+  (`tools/text_masks.swift`, CoreText, Titillium Web).
+- A `Label` over a `Button` swallows the touch, also inside a custom component, with or without a Q-Link action.
+  A plain `Button` entry with nothing over it works on a non-automatable bool, without a Q-Link handler; tapping
+  it does not move the Q-Link bank.
+- A `RotatingImage` knob (the cap, with a transparent `backgroundImage`) over an `Image` `FilmStrip` ring bound to
+  the same parameter renders, turns over -135..+135 degrees and follows touch and Q-Links. Dima saw no
+  difference to a full film-strip knob.
+- A non-automatable bool changed by the plugin and announced with `notifyHostParameterChanged` redraws its Button
+  (Main turning the other pads off).
+- A skin change is picked up by unloading and reloading the plugin on its track; no MPC app restart.
+
+Checks with Dima on the full build:
+- An old project (saved with the main build: one instance on Track 3, one on Main) loads with {Track 3} and
+  {Main} and the same sound. A new project with {Track 2, Track 7, Delay} survives save, an app restart and four
+  more reloads (the MPC writes the loaded values again after a load; the legacy Source writes through only when
+  its value changes).
+- All 8 tabs look right; the Q-Links turn every page's knobs, the rings follow; sums and toggling are click-free;
+  MAIN's exclusivity redraws the pads; two instances both on Track 1 show "Track 1 also on another DT", which
+  goes when one turns it off.
+- Memory: `Shmem` did not grow at all with DT Track loaded and every tab visited (the pictures took +124 MB);
+  `MemAvailable` fell by about 30 MB over the whole project load. Decoded size of the skin's images: 33.5 MB.
+- CPU (Mac benchmark of `StreamReader`, 128-frame blocks): 19 sources cost about 3 single sources.
