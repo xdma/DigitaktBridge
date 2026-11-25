@@ -57,7 +57,7 @@ struct Model
 struct InstanceStats
 {
     std::atomic<int>      used{0};
-    std::atomic<int>      source{0};
+    std::atomic<uint32_t> sourceMask{0};  // the Overbridge pairs this instance sums (bit s = pair s)
     std::atomic<float>    lagFrames{0};   // stream frames between the read position and the newest frame
     std::atomic<float>    targetFrames{0};
     std::atomic<double>   ratio{0};

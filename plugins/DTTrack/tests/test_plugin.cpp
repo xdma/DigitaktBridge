@@ -10,15 +10,17 @@
 
 #include <cstdio>
 #include <cmath>
+#include <atomic>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 extern "C" AEffect* VSTPluginMain(audioMasterCallback host);
 
 // ---- the stand-in for midi.cpp ----
 namespace dtb::midi {
-Port g_ports[16];   // one per Plug the test creates
+Port g_ports[64];   // one per Plug the test creates
 int g_next = 0;
 Port* acquire() { Port* p = &g_ports[g_next++]; p->used.store(1); return p; }
 void release(Port* p) { if (p) p->used.store(0); }
@@ -46,13 +48,14 @@ void check(bool ok, const char* what)
     if (!ok) ++g_failures;
 }
 
-int g_automate[64] = {};   // audioMasterAutomate calls per parameter index
+std::atomic<int> g_automate[80] = {};   // audioMasterAutomate calls per parameter index
 VstIntPtr host(AEffect*, VstInt32 opcode, VstInt32 index, VstIntPtr, void*, float)
 {
     if (opcode == audioMasterVersion) return 2400;
-    if (opcode == audioMasterAutomate && index >= 0 && index < 64) ++g_automate[index];
+    if (opcode == audioMasterAutomate && index >= 0 && index < 80) ++g_automate[index];
     return 0;
 }
+void clearAutomate() { for (auto& a : g_automate) a.store(0); }
 
 constexpr int kBlock = 128;
 constexpr int kFirstCc = 4;   // Volume, Source, Extra, Transpose, then cc_params.h's table
@@ -122,13 +125,13 @@ std::string paramName(AEffect* e, int index)
     return name;
 }
 
-// A saved state with only the parameters that existed before LFO3 (indices 0..31).
-std::vector<uint8_t> oldChunk(const std::vector<uint8_t>& full)
+// A saved state with only the first `keep` parameters: 32 = before LFO3, 42 = before the source set.
+std::vector<uint8_t> oldChunk(const std::vector<uint8_t>& full, int keep = 32)
 {
     std::vector<uint8_t> out(full.begin(), full.begin() + 12);
     size_t pos = 12;
     uint32_t kept = 0;
-    for (int k = 0; k < 32; ++k, ++kept)
+    for (int k = 0; k < keep; ++k, ++kept)
     {
         const size_t len = 1 + full[pos] + 8;
         out.insert(out.end(), full.begin() + (long) pos, full.begin() + (long) (pos + len));
@@ -137,6 +140,198 @@ std::vector<uint8_t> oldChunk(const std::vector<uint8_t>& full)
     for (int i = 0; i < 4; ++i) out[8 + i] = (uint8_t) (kept >> (8 * i));
     out.insert(out.end(), {0, 0, 0, 0});   // no extra state
     return out;
+}
+
+// ---- the source set (42..62) and the MIDI choice (63)
+constexpr int kSrc = 42, kMidiIdx = 63, kNumSrc = 21;
+
+uint32_t maskOf(AEffect* e)
+{
+    uint32_t m = 0;
+    for (int s = 0; s < kNumSrc; ++s)
+        if (e->getParameter(e, kSrc + s) >= 0.5f) m |= 1u << s;
+    return m;
+}
+void setSrc(Plug& p, int s, bool on) { p.e->setParameter(p.e, kSrc + s, on ? 1.0f : 0.0f); }
+void setMidi(Plug& p, int choice) { p.e->setParameter(p.e, kMidiIdx, choice / 17.0f); }
+std::vector<uint8_t> saveChunk(Plug& p)
+{
+    void* chunk = nullptr;
+    const VstIntPtr size = p.e->dispatcher(p.e, effGetChunk, 0, 0, &chunk, 0);
+    return std::vector<uint8_t>((uint8_t*) chunk, (uint8_t*) chunk + size);
+}
+void loadChunk(Plug& p, const std::vector<uint8_t>& c)
+{
+    p.e->dispatcher(p.e, effSetChunk, 0, (VstIntPtr) c.size(), (void*) c.data(), 0);
+}
+
+void testSourceSet()
+{
+    {
+        Plug p;
+        bool names = paramName(p.e, kSrc) == "Src Main" && paramName(p.e, kSrc + 1) == "Src 1" &&
+                     paramName(p.e, kSrc + 16) == "Src 16" && paramName(p.e, kSrc + 17) == "Src Delay" &&
+                     paramName(p.e, kSrc + 20) == "Src Input" && paramName(p.e, kMidiIdx) == "MIDI";
+        bool autom = p.e->dispatcher(p.e, effCanBeAutomated, kMidiIdx, 0, nullptr, 0) == 1;
+        for (int s = 0; s < kNumSrc; ++s) autom &= p.e->dispatcher(p.e, effCanBeAutomated, kSrc + s, 0, nullptr, 0) == 0;
+        check(names && autom && maskOf(p.e) == 1u << 1, "new_params: Src Main..Src Input, MIDI at 42..63; default {Track 1}");
+    }
+    {
+        // Old projects: Source is the set.
+        Plug a;
+        a.setPlain(1, 3, 20);
+        const std::vector<uint8_t> full = saveChunk(a);
+        Plug b, c;
+        loadChunk(b, oldChunk(full, 42));
+        loadChunk(c, oldChunk(full, 32));
+        b.process(400);
+        c.process(400);
+        check(maskOf(b.e) == 1u << 3 && maskOf(c.e) == 1u << 3, "old_chunk_track3: Source = Track 3 loads as {Track 3}");
+        Plug m;
+        m.setPlain(1, 0, 20);
+        Plug d;
+        loadChunk(d, oldChunk(saveChunk(m), 42));
+        d.process(10);
+        check(maskOf(d.e) == 1u, "old_chunk_main: Source = Main loads as {Main}");
+    }
+    {
+        // A new project: the set survives save, load and the MPC writing the values again.
+        Plug a;
+        a.setPlain(1, 5, 20);   // a stale legacy Source
+        setSrc(a, 5, false);
+        setSrc(a, 2, true);
+        setSrc(a, 7, true);
+        setSrc(a, 17, true);
+        a.process(2);
+        const uint32_t set = (1u << 2) | (1u << 7) | (1u << 17);
+        check(maskOf(a.e) == set, "new_set: toggles build {Track 2, Track 7, Delay}");
+        const std::vector<uint8_t> saved = saveChunk(a);
+        Plug b;
+        b.process(2);
+        loadChunk(b, saved);
+        b.process(2);
+        check(maskOf(b.e) == set, "new_chunk_roundtrip: the set loads back");
+        b.e->setParameter(b.e, 1, a.e->getParameter(a.e, 1));
+        b.process(2);
+        check(maskOf(b.e) == set, "replay_keeps_set: the same Source written again changes nothing");
+
+        // The MPC's load shape: values written one by one in index order, blocks in between, then all again.
+        float v[64];
+        for (int k = 0; k < 64; ++k) v[k] = a.e->getParameter(a.e, k);
+        Plug c;
+        c.process(2);
+        for (int k = 0; k < 64; ++k) { c.e->setParameter(c.e, k, v[k]); c.process(1); }
+        for (int k = 0; k < 64; ++k) { c.e->setParameter(c.e, k, v[k]); c.process(1); }
+        check(maskOf(c.e) == set, "stepwise_load_then_replay: the set survives the MPC's writes");
+
+        b.setPlain(1, 9, 20);
+        b.process(2);
+        check(maskOf(b.e) == 1u << 9, "legacy_change_collapses: a new Source value makes the set that source");
+    }
+    {
+        Plug p;
+        setSrc(p, 1, false);
+        setSrc(p, 2, true);
+        setSrc(p, 7, true);
+        p.process(400);
+        clearAutomate();
+        setSrc(p, 0, true);
+        p.process(2);
+        check(maskOf(p.e) == 1u, "main_exclusive: Main on turns the others off");
+        bool told = g_automate[kSrc] == 1 && g_automate[kSrc + 2] == 1 && g_automate[kSrc + 7] == 1;
+        int others = 0;
+        for (int s = 0; s < kNumSrc; ++s) if (s != 0 && s != 2 && s != 7) others += g_automate[kSrc + s];
+        check(told && others == 0, "pads_redraw: each changed toggle told once, the others not");
+        setSrc(p, 4, true);
+        p.process(2);
+        check(maskOf(p.e) == 1u << 4, "main_exclusive: a Track on turns Main off");
+    }
+    {
+        // Main tapped from another thread while process() runs: never an empty set.
+        Plug p;
+        p.process(2);
+        bool ok = true;
+        for (int round = 0; round < 200 && ok; ++round)
+        {
+            std::atomic<bool> done{false};
+            std::thread tap([&] {
+                for (int i = 0; i < 10; ++i) { setSrc(p, 3, true); setSrc(p, 0, true); }
+                done = true;
+            });
+            while (!done) p.process(1);
+            tap.join();
+            p.process(1);
+            ok = maskOf(p.e) == 1u;
+        }
+        check(ok, "main_tap_race: Main tapped last is the whole set");
+    }
+    {
+        Plug p;
+        p.process(400);
+        p.sent();
+        setSrc(p, 1, false);
+        setSrc(p, 5, true);
+        p.process(2);
+        p.sent();
+        p.midi(0x90, 60, 100);
+        p.process(1);
+        auto s = p.sent();
+        check(s.size() == 1 && s[0].kind == dtb::midi::kNoteOn && s[0].channel == 4, "midi_follows_track: Auto plays Track 5");
+        setSrc(p, 6, true);
+        p.process(2);
+        p.sent();
+        p.midi(0x90, 61, 100);
+        p.process(1);
+        bool none = true;
+        for (auto& o : p.sent()) none &= o.kind != dtb::midi::kNoteOn;
+        check(none, "midi_follows_track: Auto with two Tracks sends no notes");
+        setMidi(p, 7);   // Track 6
+        p.process(2);
+        p.sent();
+        p.midi(0x90, 62, 100);
+        p.process(1);
+        s = p.sent();
+        check(s.size() == 1 && s[0].kind == dtb::midi::kNoteOn && s[0].channel == 5, "midi_follows_track: MIDI = Track 6");
+    }
+    {
+        Plug p;
+        p.process(400);
+        const int before = dtb::midi::g_requests;
+        for (int c = 0; c < 18; ++c) { setMidi(p, c); p.process(1); }
+        setSrc(p, 4, true);
+        setSrc(p, 4, false);
+        p.process(10);
+        check(dtb::midi::g_requests == before, "no_read_on_midi_change: MIDI sweep and pads read no names");
+        p.setPlain(31, 1, 1);
+        p.process(2);
+        check(dtb::midi::g_requests == before + 1, "no_read_on_midi_change: Read still reads");
+    }
+    {
+        // After a load the toggles are told again once the MPC's load hold is over.
+        Plug a;
+        setSrc(a, 3, true);
+        const std::vector<uint8_t> saved = saveChunk(a);
+        Plug b;
+        b.process(400);
+        loadChunk(b, saved);
+        clearAutomate();
+        b.process(400);
+        bool all = true;
+        for (int s = 0; s < kNumSrc; ++s) all &= g_automate[kSrc + s] >= 1;
+        check(all, "toggles_told_after_load: every pad is told again after the load hold");
+
+        // Budget: 25 encoder CCs and a pad change in one block; all told within a few blocks, once each.
+        b.process(20);
+        clearAutomate();
+        const uint8_t ccs[] = {74, 75, 77, 71, 79, 81, 90, 89, 16, 20, 21, 23, 84, 85, 12, 57,
+                               102, 109, 106, 112, 119, 116, 78, 86, 29};
+        for (uint8_t cc : ccs) b.port->in.push(dtb::midi::InCC{cc, 3});
+        setSrc(b, 0, true);
+        b.process(4);
+        check(g_automate[kSrc] == 1 && g_automate[kSrc + 1] == 1 && g_automate[kSrc + 3] == 1,
+              "toggles_budget: pads told once even when 25 encoder moves come in the same block");
+        b.sent();
+    }
 }
 
 } // namespace
@@ -192,7 +387,7 @@ int main()
         p.sent();
         float before[6];
         for (int i = 0; i < 6; ++i) before[i] = p.e->getParameter(p.e, kFirstFrame + i);
-        std::memset(g_automate, 0, sizeof g_automate);
+        clearAutomate();
         p.setPlain(freq, 10, 127);
         p.setPlain(ccIndex("l1_depth"), 100, 16383);
         p.process(2);
@@ -236,7 +431,7 @@ int main()
         q.sent();
 
         // The Digitakt's filter encoder: the control follows, the host is told, nothing is sent back.
-        std::memset(g_automate, 0, sizeof g_automate);
+        clearAutomate();
         q.port->in.push(dtb::midi::InCC{74, 100});
         q.process(1);
         const float norm = q.e->getParameter(q.e, freq);
@@ -270,10 +465,10 @@ int main()
         q.setPlain(1, 1, 20);   // Track 1
         const int requests = dtb::midi::g_requests;
         q.process(2);
-        check(dtb::midi::g_requests > requests, "a Source change asks for the sample names");
+        check(dtb::midi::g_requests == requests, "a Source change does not read the sample names (only connect and Read do)");
         q.e->dispatcher(q.e, effGetParamDisplay, sampleIdx, 0, text, 0);
         check(std::string(text) == "BD Booming", "sample line: the track's sample name");
-        std::memset(g_automate, 0, sizeof g_automate);
+        clearAutomate();
         dtb::midi::g_serial = 2;   // the sample changed on the Digitakt
         q.process(1);
         check(g_automate[sampleIdx] == 1, "a new sample name is told to the MPC");
@@ -304,6 +499,7 @@ int main()
     while (qPort && qPort->out.pop(o)) released |= o.kind == dtb::midi::kNoteOff && o.a == 62 && o.channel == 2;
     check(released, "unload releases a held note");
 
+    testSourceSet();
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

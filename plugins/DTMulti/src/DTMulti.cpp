@@ -73,7 +73,7 @@ public:
 
         if (slot_)
         {
-            slot_->source.store(sources[0], std::memory_order_relaxed);
+            slot_->sourceMask.store((1u << sources[0]) | (1u << sources[1]), std::memory_order_relaxed);
             slot_->blocks.fetch_add(1, std::memory_order_relaxed);
             slot_->blockFrames.store(ctx.numFrames, std::memory_order_relaxed);
         }
