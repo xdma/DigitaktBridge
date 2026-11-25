@@ -284,7 +284,8 @@ public:
 #ifdef DTTRACK_TEST_INVERT
         if (getBool(kInvert)) targetGain = -targetGain;
 #endif
-        reader_.process(slot_, &source, 1, outs, n, get(kExtra), &gain_, &targetGain);
+        (void) outs;
+        reader_.process(slot_, 1u << source, outL, outR, n, get(kExtra), &gain_, targetGain);
     }
 
 private:

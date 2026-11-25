@@ -1,5 +1,5 @@
-// reader.h - reads one or more stereo pairs from the shared Overbridge ring and
-// resamples them 48 kHz -> 44.1 kHz. The read position comes from the process-wide
+// reader.h - reads the sum of a set of stereo pairs from the shared Overbridge ring and
+// resamples it 48 kHz -> 44.1 kHz. The read position comes from the process-wide
 // timeline (timeline.h), so every reader, in every instance, reads the same stream
 // frame at the same host sample: pairs are sample-aligned within and across instances.
 // The latency kept is the largest any instance asks for (its Extra).
@@ -9,7 +9,8 @@
 //   - a resync while playing (read position jumps): crossfade from the old position
 //     to the new one over kFadeFrames (fade in instead if the old one is no longer
 //     readable);
-//   - a Source change: crossfade from the old pair to the new one at the same position.
+//   - a pair turned on or off: its own weight fades in or out over kFadeFrames at the same
+//     position (the others keep playing).
 // An underrun itself still cuts to silence: there is no data left to fade out with.
 //
 // Audio-thread only (process()), except prepare()/reset().
@@ -25,7 +26,6 @@ namespace dtb {
 class StreamReader
 {
 public:
-    static constexpr int kMaxPairs = 16;
     static constexpr int kFadeFrames = 220;   // host frames, 5 ms at 44.1 kHz
 
     void prepare(int maxBlock) { maxBlock_ = maxBlock > 0 ? maxBlock : 512; reset(); }
@@ -35,7 +35,7 @@ public:
         cursor_ = TimelineCursor();
         fade_ = 0.0f;
         xLeft_ = 0;
-        for (int& s : prevSources_) s = -1;
+        for (float& w : w_) w = 0.0f;
     }
 
     // Stream frames kept between the read position and "now":
@@ -45,13 +45,15 @@ public:
         return kBurstFrames + maxBlock_ * (kStreamRate / kHostRate) + 48.0 + extraMs * 48.0;
     }
 
-    // sources[p]: Overbridge pair index for output pair p. outs[2p], outs[2p+1]: L/R buffers
-    // (already zeroed). gains[p]: smoothed gain state, updated toward targetGains[p].
+    // One stereo output: the sum of the pairs whose bit is set in `mask` (bit s = Overbridge pair s),
+    // each with its own weight that fades in or out over kFadeFrames when its bit changes. outL/outR
+    // are already zeroed. gain: smoothed gain state, moved toward targetGain. The shared timeline is
+    // stepped every block, also with an empty mask, so a reader never loses its place in the cycle.
     // Returns false (outputs left silent) when there is nothing to play.
-    bool process(InstanceStats* slot, const int* sources, int pairs, float* const* outs, int n,
-                 float extraMs, float* gains, const float* targetGains)
+    bool process(InstanceStats* slot, uint32_t mask, float* outL, float* outR, int n,
+                 float extraMs, float* gain, float targetGain)
     {
-        if (pairs > kMaxPairs) pairs = kMaxPairs;
+        mask &= (1u << kNumSources) - 1;
         const double own = targetFrames(extraMs);
         if (slot) slot->targetFrames.store((float) own, std::memory_order_relaxed);
 
@@ -84,23 +86,31 @@ public:
         }
         if (st.jumped && slot) slot->resyncs.fetch_add(1, std::memory_order_relaxed);
 
+        // Starting from silence, the weights take their targets at once (the start fade does the fading).
+        if (!playing_)
+            for (int s = 0; s < kNumSources; ++s) w_[s] = (mask >> s) & 1u ? 1.0f : 0.0f;
+        int active[kNumSources];
+        int na = 0;
+        bool moving = false;
+        for (int s = 0; s < kNumSources; ++s)
+        {
+            const float target = (mask >> s) & 1u ? 1.0f : 0.0f;
+            if (target > 0.0f || w_[s] > 0.0f) active[na++] = s;
+            moving = moving || w_[s] != target;
+        }
+        if (na == 0)
+        {
+            quiet();   // nothing on and nothing fading: silent, but still in step with the timeline
+            return false;
+        }
+
         // Continuity with what this instance played last block.
         const bool continuous = playing_ && std::fabs(st.pos - nextPos_) < 1.0;
         continuousBlocks_ = continuous ? continuousBlocks_ + 1 : 0;
         if (playing_ && !continuous && fade_ > 0.0f)
-            startCrossfade(nextPos_, prevSources_, pairs);   // the read position moved under us
+            startCrossfade(nextPos_);   // the read position moved under us
         else if (!playing_)
-            fade_ = 0.0f;                                    // from silence
-        else if (fade_ > 0.0f)
-        {
-            for (int p = 0; p < pairs; ++p)
-                if (prevSources_[p] >= 0 && sources[p] != prevSources_[p])
-                {
-                    startCrossfade(st.pos, prevSources_, pairs);   // same position, old pairs
-                    break;
-                }
-        }
-        for (int p = 0; p < pairs; ++p) prevSources_[p] = sources[p];
+            fade_ = 0.0f;               // from silence
 
         // Every frame we touch must be written and not yet overwritten.
         const double ratio = st.ratio;
@@ -120,6 +130,18 @@ public:
         for (int i = 0; i < n; ++i)
         {
             if (fade_ < 1.0f) fade_ = fade_ + fadeStep < 1.0f ? fade_ + fadeStep : 1.0f;
+            if (moving)
+            {
+                moving = false;
+                for (int k = 0; k < na; ++k)
+                {
+                    const int s = active[k];
+                    float& ws = w_[s];
+                    if ((mask >> s) & 1u) ws = ws + fadeStep < 1.0f ? ws + fadeStep : 1.0f;
+                    else ws = ws - fadeStep > 0.0f ? ws - fadeStep : 0.0f;
+                    moving = moving || (ws != 0.0f && ws != 1.0f);
+                }
+            }
             Taps t(ring, st.pos + i * ratio);
             float mixNew = fade_, mixOld = 0.0f;
             Taps x;
@@ -132,21 +154,20 @@ public:
                 xPos_ += ratio;
                 --xLeft_;
             }
-            for (int p = 0; p < pairs; ++p)
+            float l, r;
+            t.sum(active, na, w_, l, r);
+            l *= mixNew;
+            r *= mixNew;
+            if (mixOld > 0.0f)
             {
-                gains[p] += 0.002f * (targetGains[p] - gains[p]);
-                const int ch = sources[p] * 2;
-                float l = t.read(ch) * mixNew;
-                float r = t.read(ch + 1) * mixNew;
-                if (mixOld > 0.0f)
-                {
-                    const int xc = xSources_[p] * 2;
-                    l += x.read(xc) * mixOld;
-                    r += x.read(xc + 1) * mixOld;
-                }
-                outs[2 * p][i]     = l * gains[p];
-                outs[2 * p + 1][i] = r * gains[p];
+                float xl, xr;
+                x.sum(active, na, w_, xl, xr);
+                l += xl * mixOld;
+                r += xr * mixOld;
             }
+            *gain += 0.002f * (targetGain - *gain);
+            outL[i] = l * *gain;
+            outR[i] = r * *gain;
         }
         nextPos_ = st.pos + n * ratio;
         lastRatio_ = ratio;
@@ -180,6 +201,21 @@ private:
             d = ring + ((i0 + 2) & (kRingFrames - 1)) * kChannels;
         }
         float read(int ch) const { return hermite(a[ch], b[ch], c[ch], d[ch], f); }
+        // The weighted sum of pairs active[0..na) (L and R): taps summed first, one Hermite per side
+        // (Hermite is linear in its taps).
+        void sum(const int* active, int na, const float* w, float& l, float& r) const
+        {
+            float al = 0, bl = 0, cl = 0, dl = 0, ar = 0, br = 0, cr = 0, dr = 0;
+            for (int k = 0; k < na; ++k)
+            {
+                const int ch = active[k] * 2;
+                const float g = w[active[k]];
+                al += g * a[ch]; bl += g * b[ch]; cl += g * c[ch]; dl += g * d[ch];
+                ar += g * a[ch + 1]; br += g * b[ch + 1]; cr += g * c[ch + 1]; dr += g * d[ch + 1];
+            }
+            l = hermite(al, bl, cl, dl, f);
+            r = hermite(ar, br, cr, dr, f);
+        }
         const float *a = nullptr, *b = nullptr, *c = nullptr, *d = nullptr;
         float f = 0.0f;
     };
@@ -198,10 +234,9 @@ private:
         return pos >= 1.0 && last < (double) w && pos - 1.0 >= (double) w - (kRingFrames - 64);
     }
 
-    void startCrossfade(double fromPos, const int* fromSources, int pairs)
+    void startCrossfade(double fromPos)
     {
         xPos_ = fromPos;
-        for (int p = 0; p < pairs; ++p) xSources_[p] = fromSources[p] >= 0 ? fromSources[p] : 0;
         xLeft_ = kFadeFrames;
         xGain_ = fade_;   // the old voice leaves at the level it had (mid fade-in, too) ...
         fade_ = 1.0f;     // ... and the new one comes in through the crossfade alone
@@ -211,6 +246,12 @@ private:
     void silent()
     {
         cursor_.steady = false;
+        quiet();
+    }
+
+    // Nothing to play, but this block did step the timeline: stay in step with it.
+    void quiet()
+    {
         playing_ = false;
         fade_ = 0.0f;
         xLeft_ = 0;
@@ -224,9 +265,8 @@ private:
     double nextPos_ = 0.0;    // ... and this is where it would continue ...
     double lastRatio_ = 0.0;  // ... at this ratio
     float fade_ = 0.0f;                // fade-in envelope, 0..1
-    int prevSources_[kMaxPairs] = {};  // the pairs played last block (-1: none yet)
-    int xSources_[kMaxPairs] = {};     // crossfade: the old pairs ...
-    double xPos_ = 0.0;                // ... the old read position ...
+    float w_[kNumSources] = {};        // each pair's weight, 0..1
+    double xPos_ = 0.0;                // crossfade: the old read position ...
     int xLeft_ = 0;                    // ... frames left (0: no crossfade) ...
     float xGain_ = 1.0f;               // ... and its level when the crossfade began
 };
