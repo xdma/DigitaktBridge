@@ -32,42 +32,20 @@
       ]
     },
     {
-      "name": "SOUND",
+      "name": "SRC",
       "controls": [
-        {
-          "param": "Freq",
-          "widget": "knob"
-        },
-        {
-          "param": "Reso",
-          "widget": "knob"
-        },
-        {
-          "param": "Env Depth",
-          "widget": "knob",
-          "polarity": "bipolar"
-        },
-        {
-          "param": "F.Decay",
-          "widget": "knob"
-        },
-        {
-          "param": "Attack",
-          "widget": "knob"
-        },
-        {
-          "param": "Decay",
-          "widget": "knob"
-        },
-        {
-          "param": "Pan",
-          "widget": "knob",
-          "polarity": "bipolar"
-        },
-        {
-          "param": "Amp Vol",
-          "widget": "knob"
-        },
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
         {
           "param": "Tune",
           "widget": "knob",
@@ -84,7 +62,92 @@
         {
           "param": "Level",
           "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "FLTR",
+      "controls": [
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        {
+          "param": "Freq",
+          "widget": "knob"
         },
+        {
+          "param": "Reso",
+          "widget": "knob"
+        },
+        {
+          "param": "Env Depth",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "F.Decay",
+          "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "AMP",
+      "controls": [
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        {
+          "param": "Attack",
+          "widget": "knob"
+        },
+        {
+          "param": "Decay",
+          "widget": "knob"
+        },
+        {
+          "param": "Pan",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "Amp Vol",
+          "widget": "knob"
+        }
+      ]
+    },
+    {
+      "name": "FX",
+      "controls": [
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
         {
           "param": "Delay",
           "widget": "knob"
@@ -104,8 +167,20 @@
       ]
     },
     {
-      "name": "LFO",
+      "name": "LFO1",
       "controls": [
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
         {
           "param": "LFO1 Spd",
           "widget": "knob",
@@ -125,7 +200,24 @@
           "param": "LFO1 Wav",
           "widget": "slider",
           "overlay": "menu"
-        },
+        }
+      ]
+    },
+    {
+      "name": "LFO2",
+      "controls": [
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
         {
           "param": "LFO2 Spd",
           "widget": "knob",
@@ -143,6 +235,43 @@
         },
         {
           "param": "LFO2 Wav",
+          "widget": "slider",
+          "overlay": "menu"
+        }
+      ]
+    },
+    {
+      "name": "LFO3",
+      "controls": [
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        "empty",
+        {
+          "param": "LFO3 Spd",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "LFO3 Dep",
+          "widget": "knob",
+          "polarity": "bipolar"
+        },
+        {
+          "param": "LFO3 Dst",
+          "widget": "slider",
+          "overlay": "menu"
+        },
+        {
+          "param": "LFO3 Wav",
           "widget": "slider",
           "overlay": "menu"
         }

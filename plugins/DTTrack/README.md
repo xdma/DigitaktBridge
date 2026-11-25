@@ -44,10 +44,16 @@ Below them, two lines of text: whether the Digitakt is connected, and the name o
 The names are read when the Digitakt connects, when Source changes and on Read, never on their own while
 playing: each read makes the Digitakt's LEDs lag behind its sound for a moment.
 
-**SOUND** (four blocks of four): filter Freq, Reso, Env Depth, Decay · amp Attack, Decay, Pan, Volume · source
-Tune, Start, Length, Level · Delay, Reverb and Chorus sends, Drive.
+Then one page per Digitakt section, as on the Digitakt: a small picture on top, four knobs at the bottom
+(on a Live III the four Q-Links turn them). The pictures change only when a knob turns.
 
-**LFO**: LFO 1 and LFO 2, each Speed, Depth, Destination, Wave.
+| Page | Knobs | Picture |
+| --- | --- | --- |
+| SRC | Tune, Start, Length, Level | a stylised waveform (not the real sample) scaled by Level; a bar under it marks the Start-Length window; Tune as a number |
+| FLTR | Freq, Reso, Env Depth, F.Decay | the filter's response curve (lowpass-shaped) and the filter envelope's shape |
+| AMP | Attack, Decay, Pan, Amp Vol | the MPC's own envelope (its points can be dragged with a finger), Pan as a dot, volume as a bar |
+| FX | Delay, Reverb, Chorus, Drive | three send bars and the drive curve |
+| LFO1, LFO2, LFO3 | Speed, Depth, Destination, Wave | the LFO's wave: its shape, depth (and sign) and 1, 2 or 4 periods by Speed |
 
 Reso, Start and Length are the Digitakt's knob F of the filter and knobs E and F of the source: what they do
 depends on the filter type and the machine (for example Feedback on the comb filter, Slice on the slice machine).

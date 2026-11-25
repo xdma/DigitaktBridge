@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """make_skin.py - DT Track's Plugin Skins: the SDK's gen_ui.py output from ui.json, plus two
-plain text lines on the MAIN page (connection status and the track's sample name), which the
-simple ui.json layout cannot express, and Q-Link banks along the rows instead of the columns. Writes plugins/DTTrack/skins/, which build.py then copies
+plain text lines on the MAIN page (connection status and the track's sample name), the pictures above
+each section page's knobs (film strips from tools/make_views.py, the native AD envelope on AMP), which
+the simple ui.json layout cannot express, and Q-Link banks along the rows instead of the columns. Writes plugins/DTTrack/skins/, which build.py then copies
 as is (it skips gen_ui.py when skins/ exists).
 
 Usage (from the repository root, after one build so build/params.json exists):
@@ -26,10 +27,12 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLUGIN = os.path.join(ROOT, "plugins", "DTTrack")
 GEN_UI = os.path.join(ROOT, "deps", "mpc-plugin-sdk", "tools", "gen_ui.py")
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import make_views  # noqa: E402  (the picture strips; their sizes place the Image components)
 
-# Q-Link banks run along the rows (gen_ui always makes columns): each row of a page is one Digitakt
-# section (SOUND: filter, amp, source, FX; LFO: LFO 1, LFO 2), so on a Live III's four knobs a bank is
-# one section. The focus rectangles follow: one per row of the 4 x 4 grid, top row first.
+# Q-Link banks run along the rows (gen_ui always makes columns): on a section page the knobs are the
+# bottom row, and the MPC opens the bank that has controls (feasibility.md step 9); on MAIN the rows are
+# Source..Transpose and Mute/Read. The focus rectangles follow: one per row of the 4 x 4 grid.
 BANK_DIRECTION = "RowTopDown"
 ROW_BOUNDS = ["8 30 1264 137", "8 181 1264 137", "8 331 1264 137", "8 482 1264 137"]
 COLUMN_BOUNDS = ["38 0 248 624", "358 0 248 624", "678 0 248 624", "998 0 248 624"]
@@ -80,10 +83,28 @@ def entry(name, ctype, data, mapping, bounds, focus="No"):
     })
 
 
-def view_entries(index):
-    """The DTTRACK_TEST_VIEW spike: the filter film strip and a native AD envelope, under the knobs."""
-    strip = {"version": 2, "imageType": "FilmStrip", "colour": "0", "image": "view_filter.png",
-             "numFrames": 128, "handleName": "Data"}
+def text_label(name, text, bounds, height=24.0, colour="ff9a9a9c"):
+    style = {"version": 1, "font": {"version": 1, "name": "Titillium Web", "style": "Regular", "height": height},
+             "colour": colour, "justification": "left verticallyCentred", "case": "Upper Case"}
+    return entry(name, "Label", {"version": 1, "textStyle": style, "type": "Text", "handleName": "Data", "text": text},
+                 [], bounds)
+
+
+def value_label(name, param, bounds, height=30.0):
+    style = {"version": 1, "font": {"version": 1, "name": "Titillium Web", "style": "Regular", "height": height},
+             "colour": "ffffffff", "justification": "left verticallyCentred", "case": "Original"}
+    return entry(name, "Label", {"version": 1, "textStyle": style, "type": "Value", "handleName": "Data"},
+                 [{"key": "Data", "value": "Parameter %d" % param}], bounds)
+
+
+def strip(name, image, param, x, y):
+    """A film strip (tools/make_views.py) at its native size, its frame picked by parameter `param`."""
+    w, fh, n = make_views.STRIPS[image]
+    data = {"version": 2, "imageType": "FilmStrip", "colour": "0", "image": image, "numFrames": n, "handleName": "Data"}
+    return entry(name, "Image", data, [{"key": "Data", "value": "Parameter %d" % param}], "%d %d %d %d" % (x, y, w, fh))
+
+
+def amp_envelope(index, bounds):
     env = {
         "version": 1, "envelopeType": "AD", "envelopeStyle": "WithHeader", "envelopeName": "AMP",
         "backgroundColour": "ff141415", "scaleColour": "ff2c2c2e", "lineColour": "ffd31145",
@@ -97,16 +118,50 @@ def view_entries(index):
         "decayFromEndHandle": "Invalid", "attackShapeHandle": "Invalid", "decayShapeHandle": "Invalid",
         "forceHideShapeHandles": True, "forceCurveShape": 0.5, "curveType": "Exponential",
     }
-    view = [{"key": "Data", "value": "Parameter %d" % index["View"]}]
-    tall = {"version": 2, "imageType": "FilmStrip", "colour": "0", "image": "view_tall.png",
-            "numFrames": 128, "handleName": "Data"}
-    overlay = {"version": 2, "imageType": "Regular", "colour": "0", "image": "view_overlay.png"}
-    return [
-        entry("FilterView", "Image", strip, view, "23 40 400 120"),
-        entry("Overlay", "Image", overlay, [], "23 40 400 120"),
-        entry("TallView", "Image", tall, view, "463 40 400 160"),
-        entry("AmpEnvelope", "Envelope", env, [], "903 40 360 200"),
-    ]
+    return entry("AmpEnvelope", "Envelope", env, [], bounds)
+
+
+def views(index):
+    """The pictures above each section page's knobs (the view area is x 23-1261, y 20-480)."""
+    i = index
+    v = {
+        "SRC": [
+            text_label("SrcTitle", "Sample", "40 20 400 40"),
+            strip("SrcWave", "view_src_wave.png", i["Level"], 40, 70),
+            strip("SrcWindow", "view_src_window.png", i["SrcView"], 40, 320),
+            text_label("TuneTitle", "Tune", "40 400 120 50"),
+            value_label("TuneValue", i["Tune"], "160 400 300 50"),
+        ],
+        "FLTR": [
+            text_label("FltTitle", "Filter", "40 60 400 40"),
+            strip("FltCurve", "view_fltr_curve.png", i["FltView"], 40, 110),
+            text_label("FEnvTitle", "Filter env", "840 60 400 40"),
+            strip("FltEnv", "view_fltr_env.png", i["FEnvView"], 840, 115),
+        ],
+        "AMP": [
+            amp_envelope(i, "40 40 760 420"),
+            text_label("PanTitle", "Pan", "840 100 400 40"),
+            strip("AmpPan", "view_amp_pan.png", i["Pan"], 840, 150),
+            text_label("VolTitle", "Volume", "840 260 400 40"),
+            strip("AmpVol", "view_amp_vol.png", i["Amp Vol"], 840, 310),
+        ],
+        "FX": [
+            strip("FxDelay", "view_fx_bar.png", i["Delay"], 60, 80),
+            strip("FxReverb", "view_fx_bar.png", i["Reverb"], 230, 80),
+            strip("FxChorus", "view_fx_bar.png", i["Chorus"], 400, 80),
+            text_label("DlyTitle", "Delay", "60 350 150 40"),
+            text_label("RevTitle", "Reverb", "230 350 150 40"),
+            text_label("ChoTitle", "Chorus", "400 350 150 40"),
+            text_label("DrvTitle", "Drive", "820 30 400 40"),
+            strip("FxDrive", "view_fx_drive.png", i["Drive"], 820, 80),
+        ],
+    }
+    for n in (1, 2, 3):
+        v["LFO%d" % n] = [
+            text_label("Lfo%dTitle" % n, "LFO %d" % n, "90 100 400 50"),
+            strip("Lfo%dWave" % n, "view_lfo.png", i["Lfo%dView" % n], 90, 180),
+        ]
+    return v
 
 
 def insert_into_tab(text, tab, entries):
@@ -138,11 +193,6 @@ def main():
         if not into_build:
             sys.exit("params.json is from the DTTRACK_TEST_INVERT build: use --into-build (skins/ is for the normal build)")
         ui["pages"][0]["controls"].append({"param": "Invert", "widget": "switch"})
-    if "View" in index:   # the view spike: a VIEW page with the pictures' knobs
-        if not into_build:
-            sys.exit("params.json is from the DTTRACK_TEST_VIEW build: use --into-build")
-        ui["pages"].append({"name": "VIEW", "controls": ["empty"] * 12 + [
-            {"param": n, "widget": "knob"} for n in ("Freq", "Reso", "Attack", "Decay")]})
     out = tempfile.mkdtemp(prefix="dttrack-skin-")
     ui_path = os.path.join(out, "ui.json")
     json.dump(ui, open(ui_path, "w"))
@@ -154,9 +204,9 @@ def main():
     tui_path = os.path.join(tui_path_dir, "TUI.json")
     text = open(tui_path).read()
     text = insert_into_tab(text, "MAIN", [label(index[n], n, b, c, h) for n, b, c, h in LINES])
-    if "View" in index:
-        text = insert_into_tab(text, "VIEW", view_entries(index))
-        subprocess.check_call([sys.executable, os.path.join(ROOT, "tools", "make_views.py"), tui_path_dir])
+    for tab, entries in views(index).items():
+        text = insert_into_tab(text, tab, entries)
+    make_views.generate(tui_path_dir)
     cols = 0
     for c, r in zip(COLUMN_BOUNDS, ROW_BOUNDS):
         cols += text.count('"%s"' % c)
