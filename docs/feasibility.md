@@ -271,3 +271,19 @@ Results on the Live III:
 - `host_sim`: a computed display parameter must not show its number as text (state round-trip compares the
   text); View shows " ".
 - Not tried: dragging the envelope's handles on the touch screen, film strips taller than 15360 px.
+
+## Step 9: device check for section pages (2026-11-25)
+
+Spike build again (`DTTRACK_TEST_VIEW`), VIEW tab now laid out like a section page: rows 0-2 `"empty"`,
+Freq, Reso, Attack, Decay in the bottom row; pictures above them. Answers for the design's open questions:
+
+- **Q-Link banks (`BANKS`)**: with `RowTopDown` and the top three rows empty, Q-Link 1 moves Freq without
+  touching the screen: the MPC opens the bank that has controls. `RowTopDown` stays for every page.
+- **Tall strips (`MAX_STRIP_PX`)**: a 400 x 20480 px strip (128 frames of 160 px) renders and follows its
+  parameter. 20480 px is fine; the 16384 px limit is lifted to at least 20480.
+- **Alpha (`ALPHA_OK`)**: an RGBA PNG (50 % white band) over the filter strip shows the curve through the band.
+  Layered pictures work.
+- **Envelope dragging (`ENVELOPE_DRAG_OK`)**: dragging the AD Envelope's handles on the touch screen moves
+  Attack and Decay normally.
+- **Memory**: MPC RSS 392.7 MB with no DT Track, 393.4 MB with one (VIEW open), 393.4 MB with four (every tab
+  of each visited). Pictures cost nothing per instance; they appear to be loaded once.

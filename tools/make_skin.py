@@ -97,10 +97,15 @@ def view_entries(index):
         "decayFromEndHandle": "Invalid", "attackShapeHandle": "Invalid", "decayShapeHandle": "Invalid",
         "forceHideShapeHandles": True, "forceCurveShape": 0.5, "curveType": "Exponential",
     }
+    view = [{"key": "Data", "value": "Parameter %d" % index["View"]}]
+    tall = {"version": 2, "imageType": "FilmStrip", "colour": "0", "image": "view_tall.png",
+            "numFrames": 128, "handleName": "Data"}
+    overlay = {"version": 2, "imageType": "Regular", "colour": "0", "image": "view_overlay.png"}
     return [
-        entry("FilterView", "Image", strip, [{"key": "Data", "value": "Parameter %d" % index["View"]}],
-              "23 220 400 120"),
-        entry("AmpEnvelope", "Envelope", env, [], "463 200 400 160"),
+        entry("FilterView", "Image", strip, view, "23 40 400 120"),
+        entry("Overlay", "Image", overlay, [], "23 40 400 120"),
+        entry("TallView", "Image", tall, view, "463 40 400 160"),
+        entry("AmpEnvelope", "Envelope", env, [], "903 40 360 200"),
     ]
 
 
@@ -136,7 +141,7 @@ def main():
     if "View" in index:   # the view spike: a VIEW page with the pictures' knobs
         if not into_build:
             sys.exit("params.json is from the DTTRACK_TEST_VIEW build: use --into-build")
-        ui["pages"].append({"name": "VIEW", "controls": [
+        ui["pages"].append({"name": "VIEW", "controls": ["empty"] * 12 + [
             {"param": n, "widget": "knob"} for n in ("Freq", "Reso", "Attack", "Decay")]})
     out = tempfile.mkdtemp(prefix="dttrack-skin-")
     ui_path = os.path.join(out, "ui.json")

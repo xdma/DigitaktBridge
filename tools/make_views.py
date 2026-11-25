@@ -23,13 +23,13 @@ F_LO, F_HI = 20.0, 20000.0
 DB_TOP, DB_BOTTOM = 18.0, -36.0
 
 
-def png(path, w, h, rows):
+def png(path, w, h, rows, alpha=False):
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
     raw = b"".join(b"\x00" + r for r in rows)
     with open(path, "wb") as f:
         f.write(b"\x89PNG\r\n\x1a\n")
-        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)))
+        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6 if alpha else 2, 0, 0, 0)))
         f.write(chunk(b"IDAT", zlib.compress(raw, 9)))
         f.write(chunk(b"IEND", b""))
 
@@ -103,9 +103,29 @@ def filter_strip(out):
     return path
 
 
+def test_strips(out):
+    """Device check (plan Task 1): a strip taller than 16384 px and a semi-transparent overlay."""
+    fw, fh, n = 400, 160, 128
+    rows = []
+    for i in range(n):
+        bar = int((i + 1) / n * (fw - 20))
+        for y in range(fh):
+            if 60 <= y < 100:
+                rows.append(bytes(v for x in range(fw) for v in (LINE if 10 <= x < 10 + bar else GRID)))
+            else:
+                rows.append(bytes(BG) * fw)
+    png(os.path.join(out, "view_tall.png"), fw, fh * n, rows)
+    ow, oh = 400, 120
+    band = bytes((255, 255, 255, 128))
+    clear = bytes((0, 0, 0, 0))
+    orows = [b"".join(band if 120 <= x < 280 else clear for x in range(ow)) for _ in range(oh)]
+    png(os.path.join(out, "view_overlay.png"), ow, oh, orows, alpha=True)
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     os.makedirs(sys.argv[1], exist_ok=True)
     p = filter_strip(sys.argv[1])
     print("wrote", p, os.path.getsize(p), "bytes")
+    test_strips(sys.argv[1])
