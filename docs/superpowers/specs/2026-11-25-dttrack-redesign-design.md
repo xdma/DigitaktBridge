@@ -134,15 +134,16 @@ Appended:
 
 | Index | id | Name | Kind | Default | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 42 | `src_main` | Main | bool, not automatable | off | |
-| 43-58 | `src_t1` .. `src_t16` | Track 1 .. Track 16 | bool, not automatable | Track 1 on | |
-| 59 | `src_delay` | Delay | bool, not automatable | off | |
-| 60 | `src_reverb` | Reverb | bool, not automatable | off | |
-| 61 | `src_chorus` | Chorus | bool, not automatable | off | |
-| 62 | `src_input` | Input | bool, not automatable | off | |
+| 42 | `src_main` | Src Main | bool, not automatable | off | |
+| 43-58 | `src_t1` .. `src_t16` | Src 1 .. Src 16 | bool, not automatable | Track 1 on | |
+| 59 | `src_delay` | Src Delay | bool, not automatable | off | |
+| 60 | `src_reverb` | Src Reverb | bool, not automatable | off | |
+| 61 | `src_chorus` | Src Chorus | bool, not automatable | off | |
+| 62 | `src_input` | Src Input | bool, not automatable | off | |
 | 63 | `midi` | MIDI | choice: Auto, Off, Track 1 .. Track 16 | Auto | automatable, on a Q-Link |
 
-The test build's `Invert` stays last (`DTTRACK_TEST_INVERT`). A `static_assert` pins 36, 42 and 63.
+Names carry "Src" because "Delay", "Reverb" and "Chorus" are already the FX sends' names (Claude's call; the
+pads show baked captions, so the names appear only in host lists). The test build's `Invert` stays last (`DTTRACK_TEST_INVERT`). A `static_assert` pins 36, 42 and 63.
 
 The source index order is the Overbridge pair order of `bridge.h` (0 Main, 1-16 tracks, 17 Delay, 18 Reverb,
 19 Chorus, 20 Input), so toggle `42 + s` is pair `s`.
