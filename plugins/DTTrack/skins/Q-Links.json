@@ -10,7 +10,7 @@
             {
                 "Tab": 1,
                 "SubTab": 1,
-                "Bank Direction": "Column",
+                "Bank Direction": "RowTopDown",
                 "Q-Links": {
                     "Q-Link 1": -1,
                     "Q-Link 2": -1,
@@ -33,7 +33,7 @@
             {
                 "Tab": 2,
                 "SubTab": 1,
-                "Bank Direction": "Column",
+                "Bank Direction": "RowTopDown",
                 "Q-Links": {
                     "Q-Link 1": 17,
                     "Q-Link 2": 18,
@@ -56,7 +56,7 @@
             {
                 "Tab": 3,
                 "SubTab": 1,
-                "Bank Direction": "Column",
+                "Bank Direction": "RowTopDown",
                 "Q-Links": {
                     "Q-Link 1": -1,
                     "Q-Link 2": -1,

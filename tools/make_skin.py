@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """make_skin.py - DT Track's Plugin Skins: the SDK's gen_ui.py output from ui.json, plus two
 plain text lines on the MAIN page (connection status and the track's sample name), which the
-simple ui.json layout cannot express. Writes plugins/DTTrack/skins/, which build.py then copies
+simple ui.json layout cannot express, and Q-Link banks along the rows instead of the columns. Writes plugins/DTTrack/skins/, which build.py then copies
 as is (it skips gen_ui.py when skins/ exists).
 
 Usage (from the repository root, after one build so build/params.json exists):
@@ -26,6 +26,13 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLUGIN = os.path.join(ROOT, "plugins", "DTTrack")
 GEN_UI = os.path.join(ROOT, "deps", "mpc-plugin-sdk", "tools", "gen_ui.py")
+
+# Q-Link banks run along the rows (gen_ui always makes columns): each row of a page is one Digitakt
+# section (SOUND: filter, amp, source, FX; LFO: LFO 1, LFO 2), so on a Live III's four knobs a bank is
+# one section. The focus rectangles follow: one per row of the 4 x 4 grid, top row first.
+BANK_DIRECTION = "RowTopDown"
+ROW_BOUNDS = ["8 30 1264 137", "8 181 1264 137", "8 331 1264 137", "8 482 1264 137"]
+COLUMN_BOUNDS = ["38 0 248 624", "358 0 248 624", "678 0 248 624", "998 0 248 624"]
 
 # The display parameters' names (DTTrack.cpp) and where their lines go on MAIN (x y w h).
 LINES = [
@@ -100,7 +107,19 @@ def main():
     at += len(key)
     insert = "".join(label(index[n], n, b, c, h) + "," for n, b, c, h in LINES)
     text = text[:at] + insert + text[at:]
+    cols = 0
+    for c, r in zip(COLUMN_BOUNDS, ROW_BOUNDS):
+        cols += text.count('"%s"' % c)
+        text = text.replace('"%s"' % c, '"%s"' % r)
+    if cols == 0:
+        sys.exit("no Q-Link column bounds found in TUI.json")
     open(tui_path, "w").write(text)
+
+    ql_path = os.path.join(tui_path_dir, "Q-Links.json")
+    ql = open(ql_path).read()
+    if '"Bank Direction": "Column"' not in ql:
+        sys.exit("no column banks in Q-Links.json")
+    open(ql_path, "w").write(ql.replace('"Bank Direction": "Column"', '"Bank Direction": "%s"' % BANK_DIRECTION))
 
     if into_build:
         dest = os.path.join(PLUGIN, "build", "Shostak - VST - DT Track", "Plugin Skins")
