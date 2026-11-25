@@ -42,11 +42,12 @@ enum ParamIndex
     kSource,
     kExtra,
     kTranspose,
-    kFirstCc,                                     // the Digitakt controls (cc_params.h), in table order
-    kAfterCc = kFirstCc + dtb::cc::kCount,
-    kStatus = kAfterCc,   // display only: the connection, as text (statusText)
+    kFirstCc,                                     // the legacy Digitakt controls (cc_params.h), in table order
+    kStatus = kFirstCc + dtb::cc::kLegacyCount,   // display only: the connection, as text (statusText)
     kSample,              // display only: the track's sample name
     kRead,                // MAIN's Read button: every change reads the sample names again
+    kFirstLfo3,           // the controls after cc::kLegacyCount (LFO3), in table order
+    kAfterControls = kFirstLfo3 + dtb::cc::kCount - dtb::cc::kLegacyCount,
 #ifdef DTTRACK_TEST_VIEW
     kView,                // spike builds only (--define DTTRACK_TEST_VIEW=1): the filter film strip's frame
 #endif
@@ -94,12 +95,13 @@ public:
         addParam(mpc::choiceParam("source", "Source", sources, 1));
         addParam(mpc::floatParam("extra", "Extra", 0.0f, 20.0f, kDefaultExtraMs, "ms", 1));
         addParam(mpc::intParam("transpose", "Transpose", -36, 36, 0, "st"));
-        for (const dtb::cc::Def& d : dtb::cc::kDefs) addParam(ccParam(d));
+        for (int i = 0; i < dtb::cc::kLegacyCount; ++i) addParam(ccParam(dtb::cc::kDefs[i]));
         addParam(displayParam("d_status", "Status", kNumStatus - 1));
         addParam(displayParam("d_sample", "Sample", 1023));
         mpc::Param read = mpc::boolParam("read", "Read", false);
         read.automatable = false;
         addParam(read);
+        for (int i = dtb::cc::kLegacyCount; i < dtb::cc::kCount; ++i) addParam(ccParam(dtb::cc::kDefs[i]));
 #ifdef DTTRACK_TEST_VIEW
         addParam(displayParam("d_view", "View", 127));
 #endif
@@ -107,7 +109,7 @@ public:
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
 
-        static_assert(kNumParams >= kAfterCc, "parameter order");
+        static_assert(kStatus == 29 && kRead == 31 && kFirstLfo3 == 32, "parameter order is append-only");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
         addProgram("Main", {0, 0, kDefaultExtraMs, 0});
 
@@ -171,8 +173,9 @@ public:
             out = sampleText(mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1));
             return true;
         }
-        if (index < kFirstCc || index >= kAfterCc) return false;
-        const dtb::cc::Def& d = dtb::cc::kDefs[index - kFirstCc];
+        const int control = controlOf(index);
+        if (control < 0) return false;
+        const dtb::cc::Def& d = dtb::cc::kDefs[control];
         char buf[16];
         const int v = (int) std::lround(plain);
         if (d.kind == dtb::cc::Kind::Bipolar) std::snprintf(buf, sizeof buf, "%d", v - 64);
@@ -234,7 +237,7 @@ public:
                 const int i = sender_.inbound(in.cc, in.value, v, value);
                 if (i < 0) continue;
                 v[i] = value;
-                set(kFirstCc + i, (float) value);
+                set(paramOf(i), (float) value);
                 notifyPending_[i] = true;
             }
         }
@@ -243,7 +246,7 @@ public:
         for (int i = 0; i < dtb::cc::kCount && told < kMaxNotifications; ++i)
             if (notifyPending_[i])
             {
-                notifyHostParameterChanged(kFirstCc + i);
+                notifyHostParameterChanged(paramOf(i));
                 notifyPending_[i] = false;
                 ++told;
             }
@@ -337,6 +340,18 @@ private:
         }
     }
 
+    // Control i of cc::kDefs <-> its parameter index (LFO3 sits after Read).
+    static int paramOf(int control)
+    {
+        return control < dtb::cc::kLegacyCount ? kFirstCc + control : kFirstLfo3 + control - dtb::cc::kLegacyCount;
+    }
+    static int controlOf(int param)
+    {
+        if (param >= kFirstCc && param < kStatus) return param - kFirstCc;
+        if (param >= kFirstLfo3 && param < kAfterControls) return dtb::cc::kLegacyCount + param - kFirstLfo3;
+        return -1;
+    }
+
     static mpc::Param displayParam(const char* id, const char* name, int max)
     {
         mpc::Param p = mpc::intParam(id, name, 0, max, 0);
@@ -369,7 +384,7 @@ private:
 
     void ccValues(int* v) const
     {
-        for (int i = 0; i < dtb::cc::kCount; ++i) v[i] = getInt(kFirstCc + i);
+        for (int i = 0; i < dtb::cc::kCount; ++i) v[i] = getInt(paramOf(i));
     }
 
     dtb::InstanceStats* slot_ = nullptr;

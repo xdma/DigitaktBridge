@@ -134,6 +134,29 @@ int main()
     check(s.inbound(105, 49, v, value) == -1, "an unknown destination code is ignored");
     check(s.inbound(3, 64, v, value) == -1, "a CC DT Track has no control for is ignored");
 
+    // LFO3 (Digitakt II): Speed 78/62, Depth 86/63, Destination 28, Waveform 29.
+    {
+        const int l3depth = index("l3_depth"), l3dest = index("l3_dest"), l3wave = index("l3_wave");
+        check(l3depth >= 0 && l3dest >= 0 && l3wave >= 0 && index("l3_speed") >= 0, "lfo3_cc_map: LFO3 controls exist");
+        if (l3depth >= 0 && l3dest >= 0 && l3wave >= 0)
+        {
+            Sender s3;
+            Sink k3;
+            int w[kCount];
+            for (int i = 0; i < kCount; ++i) w[i] = kDefs[i].def;
+            s3.rebaseline(w);
+            blocks(s3, w, 0, k3, Sender::kQuietFrames / kBlock + 2);
+            w[l3depth] = 8492;
+            blocks(s3, w, 0, k3, 1);
+            check(k3.got.size() == 2 && k3.got[0].cc == 86 && k3.got[0].v == (8492 >> 7) && k3.got[1].cc == 63 &&
+                      k3.got[1].v == (8492 & 127),
+                  "lfo3_cc_map: LFO3 depth sends CC 86 then LSB 63");
+            int val = 0;
+            check(s3.inbound(28, 36, w, val) == l3dest && val == 10, "lfo3_cc_map: CC 28 code 36 sets LFO3 Dest to Freq");
+            check(s3.inbound(29, 3, w, val) == l3wave && val == 3, "lfo3_cc_map: CC 29 sets LFO3 Wave");
+        }
+    }
+
     sink.got.clear();
     sink.full = true;
     v[freq] = 90;

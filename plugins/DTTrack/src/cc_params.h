@@ -33,7 +33,7 @@ struct Def
     int def;            // starting value (0..127, 0..16383 for HiRes, a choice index for Dest/Wave)
 };
 
-// The order is the parameter order (after Volume, Source, Extra, Transpose). Append only.
+// Append only: the order is the controls' order (DTTrack.cpp maps it to parameter indices).
 constexpr Def kDefs[] = {
     {"mute", "Mute", 94, -1, Kind::Switch, 0},
     // SOUND: FILTER
@@ -65,8 +65,17 @@ constexpr Def kDefs[] = {
     {"l2_depth", "LFO2 Dep", 119, 61, Kind::HiRes, 8192},
     {"l2_dest", "LFO2 Dst", 115, -1, Kind::Dest, 0},
     {"l2_wave", "LFO2 Wav", 116, -1, Kind::Wave, 0},
+    // LFO 3 (added 2026-11-25; its parameters come after Read, see kLegacyCount)
+    {"l3_speed", "LFO3 Spd", 78, 62, Kind::HiRes, 8192},
+    {"l3_depth", "LFO3 Dep", 86, 63, Kind::HiRes, 8192},
+    {"l3_dest", "LFO3 Dst", 28, -1, Kind::Dest, 0},
+    {"l3_wave", "LFO3 Wav", 29, -1, Kind::Wave, 0},
 };
 constexpr int kCount = (int) (sizeof kDefs / sizeof kDefs[0]);
+// The first kLegacyCount controls' parameters follow Transpose directly; the later ones were
+// added after Status, Sample and Read existed, so their parameters come after Read (DTTrack.cpp).
+constexpr int kLegacyCount = 25;
+static_assert(kCount == kLegacyCount + 4, "LFO3 appended after the legacy controls");
 
 // LFO destinations: screen label and the CC value the Digitakt II takes for it (codes read
 // off the DT2's screen on 2026-11-02, Performer's Digitakt2Ob.kt).
