@@ -117,10 +117,15 @@ Two changes Dima asked for on 2026-11-25.
 ### Parameters
 
 Indices 0-41 keep their ids and meaning, except:
-- **1 `source`** (legacy): kept, still automatable (old automation keeps working), no longer in the skin. Writing it
-  (chunk load, program, host, automation) sets the source set to exactly that one source (write-through in
-  `parameterChanged`). Its value is not kept in sync with the toggles afterwards: in a new chunk it comes first
-  and the 21 toggle ids that follow it win.
+- **1 `source`** (legacy): kept, still automatable (old automation keeps working), no longer in the skin. A write
+  that **changes** its value (old chunk, program, host, automation) sets the source set to exactly that one source
+  (write-through in `parameterChanged`, comparing with the last value it saw). A write of the same value does
+  nothing: the MPC writes loaded values again shortly after a project load (`cc_params.h`), and a stale Source
+  written again must not collapse a saved set. When the user's set is exactly one source s, Source is set to s
+  quietly (no write-through, no notification), so it stays meaningful; with several sources it keeps its last
+  value. In a new chunk Source comes first and the 21 toggle ids that follow it win.
+  Known edge (accepted): loading an old preset, or picking a program, whose Source equals the instance's current
+  stale Source while the instance plays several sources leaves the set as it is.
 - **36-41** (`d_src` .. `d_lfo3`, the pictures' frames): inert placeholders. Same ids, not automatable, never set
   or notified, `formatValue` returns `" "` (host_sim's text round trip).
 - `views.h`, `tools/make_views.py`, `tests/test_views.cpp`, `tools/test_make_views.py` and the `view_*.png` go.
@@ -144,12 +149,14 @@ The source index order is the Overbridge pair order of `bridge.h` (0 Main, 1-16 
 
 ### The source set's rules
 
-- In `parameterChanged`: legacy Source written → every toggle off except that source; a toggle turned **on** →
+- In `parameterChanged`: legacy Source changed → every toggle off except that source; a toggle turned **on** →
   if it is Main, the others off; otherwise Main off. Turning off triggers nothing (so the re-entrant `set()` calls
-  end). Any change sets a "toggles changed" flag.
-- In `process()`, every block: if Main and another source are both on (interleaved writes from two threads), Main
-  goes off. The "changed" flag makes `process()` notify the MPC of the 21 toggles (within the 24 per block;
-  the rest next block) so the pads redraw.
+  end). An atomic "editing" counter is raised for the length of the handler.
+- In `process()`, every block, unless the editing counter is nonzero: if Main and another source are both on
+  (writes from two threads interleaved), Main goes off.
+- Pads redraw through notifications: `process()` keeps, per toggle, the value it last told the MPC and notifies
+  only the differences, sharing the 24-per-block budget with the CC notifications (whatever does not fit goes
+  next block). After a load hold (`kLoadHoldFrames`) the toggles are told again, as the text lines are.
 - Programs ("Track 1", "Main") set the legacy Source and so the set.
 - An empty set is allowed: silence, and the status line says "No source on".
 
@@ -158,15 +165,20 @@ The source index order is the Overbridge pair order of `bridge.h` (0 Main, 1-16 
 - `StreamReader` gets a summing mode: for one output pair, a list of up to 21 source pairs with a gain each.
   Per frame the four Hermite taps are read once per position (as now) and, since Hermite is linear, the selected
   channels' taps are weighted and summed first and interpolated once per side (about 8 multiply-adds per source
-  per frame). The existing multi-pair `process()` stays for DT Multi (`plugins/DTMulti`, which shares
-  `reader.h`).
+  per frame). One generalised `process()`: per output pair, a list of (source, weight); DT Multi
+  (`plugins/DTMulti`, a retired probe that shares `reader.h`) uses it with one source per pair and must still build.
+  The list of active sources is built once per block; weights ramp per frame only while they move.
 - Each source has its own gain ramp: turning a source on fades it in over `kFadeFrames` (5 ms), turning it off
   fades it out; the read position does not change. Resync crossfades (old position to new) stay as they are and
   apply to the whole sum.
 - Unity sum, no normalising or limiter. The Digitakt's Main is not the sum of its tracks (master section,
   feasibility step 3), so C = "all other tracks" is not Main minus A and B; that is expected.
-- CPU target: 20 sources at MPC block 128 within 0.5 % of one A55 core for the instance (measured with `dthost`).
-- `InstanceStats.source` becomes a 32-bit source mask (`sourceMask`); the status file prints the set.
+- CPU: measured with `dthost`, 20 sources at MPC block 128; bound: no more than 20 single-source instances cost
+  (one pair is about 0.3 % of a core today, feasibility step 5).
+- `InstanceStats.source` becomes a 32-bit source mask (`sourceMask`); the status file prints the set. The bridge's
+  manager thread, which walks the slots every second, also publishes per slot the OR of the other live slots'
+  masks (live = its block counter advanced since the last walk); a slot's mask is cleared in `reset()` and on
+  release.
 
 ### MIDI
 
@@ -174,17 +186,24 @@ The source index order is the Overbridge pair order of `bridge.h` (0 Main, 1-16 
   replaces today's "source is a Track" everywhere: `NoteRouter` (all notes off on a change, as now), `cc::Sender`
   (re-baselines on a channel change, as now), the inbound encoder routing (`Port::setChannel`), Mute, Transpose,
   the status code ("audio only" when no MIDI track) and the sample line.
-- Sample names are read (SysEx) when the **MIDI track** changes and on READ, no longer on source changes.
+- Sample names are read (SysEx) only on connect and on READ (all 16 at once, as now), no longer on source or
+  MIDI-track changes: a sweep of the MIDI knob or a pad tap must not trigger the 260 ms read.
 
 ### The two text lines (Value labels, as now)
 
+The framework copies display text into 32 bytes (`mpc_plugin.h:649,673`): every line is at most 31 bytes,
+ASCII only (a unit test checks every status text).
+
 - Line 1, status: as today ("Connected", "Looking for the Digitakt (USB)", ...), plus "No source on" for an empty
-  set, plus, when connected and some Track of this instance is also on in another live instance,
-  "Connected · Track N also on another DT Track" (the lowest such N). Instances are live when their slot's block
-  counter advanced within the last second; a slot's mask is cleared in `reset()` and on release. The status
-  code shown to the MPC includes N, so a change of N redraws the line.
-- Line 2: the MIDI track's sample name, e.g. "T5: PC Track"; with Auto and several Tracks on, "MIDI off: several
-  tracks on"; with Off, "MIDI off"; with no Track on, empty.
+  set, plus, when connected and a source of this instance is doubled by another live instance (Claude's call:
+  the same pair on both; or Main on one and a Track or return on the other), a warning instead of "Connected",
+  for the lowest such pair: "Track 5 also on another DT" / "Delay also on another DT", "Track 5 also in a Main
+  DT" (this instance has the track, another has Main), "Main doubles Track 5" (this one has Main).
+  `d_status`'s range is widened so that the code shown to the MPC encodes the message and the pair, and a change
+  of either redraws the line.
+- Line 2: the MIDI track's sample name, "T5: " plus the name cut to 27 bytes; with Auto and several Tracks on,
+  "MIDI off: several tracks"; with Off, "MIDI off"; with no Track on, empty.
+- `formatValue` derives both lines from the source mask and `midiTrack()`, no longer from the legacy Source.
 
 ### Look
 
@@ -222,7 +241,10 @@ building needs no Swift; regenerating it needs macOS.
   end of the track rows).
 - **Status lines**: Value labels at x 340, y 14 (26 px, white) and y 56 (22 px, grey), as in the spike.
 - **Q-Links**: one bank per tab, the bottom row's four knobs; MAIN: Volume, Extra, Transpose, MIDI. Program-mode
-  Q-Links stay as now.
+  Q-Links stay as now except Q-Link 2, which was the legacy Source and becomes MIDI (63) (Claude's call: turning
+  it would otherwise collapse the set).
+- `replacementStrings` for every choice parameter (MIDI, LFO Dest, LFO Wave, legacy Source) so the data wheel
+  steps through the names.
 - **Memory estimate** (decoded RGBA): 8 backgrounds ≈ 26 MB, 16 ring strips ≈ 1 MB, cap and pads ≈ 1.5 MB:
   about 30 MB. To be measured (`Shmem` before and after loading DT Track in a fresh MPC app session).
 
@@ -239,14 +261,19 @@ a Button; 21 source Buttons on MAIN bound to 42-62; total decoded image memory u
 
 - Mac unit tests (`plugins/DTTrack/tests/run.sh`): source-set rules (legacy write-through, Main exclusivity both
   ways, sanitising, the empty set); `midiTrack()`; an old-format chunk (ids 0-41 only, Source = 3) loading as
-  {Track 3} and an old chunk with Source = Main as {Main}; a new chunk round trip; the reader's summing mode (the
-  sum of two sources equals the two single-source reads added, sample for sample; on/off ramps; no clicks at a
-  toggle); the status text with a duplicate in another slot.
+  {Track 3} and an old chunk with Source = Main as {Main}; a new chunk round trip, then the same Source written
+  again (the MPC's replay) leaving the set intact; Main tapped while `process()` runs (no empty set); the reader's
+  summing mode (the sum of two sources equals the two single-source reads added, within 1e-6; on/off ramps; no
+  clicks at a toggle); the status texts (duplicates, 31 bytes).
 - `python3 tools/test_skin.py`, host_sim seeds 1-5, `validate.py`, `tools/check_undefined.sh`.
-- On the MPC with Dima: every tab's look; pads and exclusivity; the sum and toggling while playing; MIDI Auto with
+- **First on the MPC, before the look** (the migration is the riskiest part and only the device can show it): a
+  build with the new parameters and rules and the old skin. Dima saves a project with the current main build
+  (one instance on Track 3, one on Main), then with the new build: that project loads with {Track 3} and {Main}
+  and the same sound; a new project with a set of several sources is saved, the MPC app restarted (with Dima's
+  yes), and it reloads with the same set.
+- Then on the MPC with Dima: every tab's look; pads and exclusivity; the sum and toggling while playing; MIDI Auto with
   one and with two Tracks, explicit Track N; Q-Links on every tab; the duplicate warning with two instances; an
-  old project saved with the current main build (Source = Track 3 on one instance, Main on another) loading with
-  the right pads lit and the same sound; `Shmem` with DT Track loaded.
+  old project again with the final build; `Shmem` with DT Track loaded.
 
 ## Left to the builder
 
