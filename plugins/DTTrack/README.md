@@ -78,6 +78,8 @@ depends on the filter type and the machine (for example Feedback on the comb fil
   Off, or Auto with no track or several tracks on) no MIDI goes out.
 - A control sends its CC only when you turn it (or MPC automation moves it). Loading a project, a preset or a
   program, or changing the sources or the MIDI track, sends nothing: the Digitakt keeps its sound until you touch a control.
+- Without a MIDI track (MIDI Off, or Auto with no track or several tracks on) MUTE and the SOUND and LFO knobs
+  still move on screen but send nothing; the second text line says "MIDI off". Pick a track with MIDI to use them.
 - DT Track cannot read the Digitakt's current settings, so a control may jump the first time you turn it.
 - Turning the Digitakt's own encoders moves DT Track's controls to match.
 - Changes made this way live in the Digitakt's current pattern only, as with its own knobs: reloading the pattern
