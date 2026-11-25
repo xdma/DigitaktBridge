@@ -30,6 +30,7 @@
 #include "midi.h"
 #include "notes.h"
 #include "cc_params.h"
+#include "views.h"
 
 #include <cmath>
 #include <cstdio>
@@ -42,11 +43,14 @@ enum ParamIndex
     kSource,
     kExtra,
     kTranspose,
-    kFirstCc,                                     // the Digitakt controls (cc_params.h), in table order
-    kAfterCc = kFirstCc + dtb::cc::kCount,
-    kStatus = kAfterCc,   // display only: the connection, as text (statusText)
+    kFirstCc,                                     // the legacy Digitakt controls (cc_params.h), in table order
+    kStatus = kFirstCc + dtb::cc::kLegacyCount,   // display only: the connection, as text (statusText)
     kSample,              // display only: the track's sample name
     kRead,                // MAIN's Read button: every change reads the sample names again
+    kFirstLfo3,           // the controls after cc::kLegacyCount (LFO3), in table order
+    kAfterControls = kFirstLfo3 + dtb::cc::kCount - dtb::cc::kLegacyCount,
+    kFirstFrame = kAfterControls,   // hidden: the pictures' frames (views.h), SrcView..Lfo3View
+    kAfterFrames = kFirstFrame + dtb::views::kFrameParams,
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -91,17 +95,27 @@ public:
         addParam(mpc::choiceParam("source", "Source", sources, 1));
         addParam(mpc::floatParam("extra", "Extra", 0.0f, 20.0f, kDefaultExtraMs, "ms", 1));
         addParam(mpc::intParam("transpose", "Transpose", -36, 36, 0, "st"));
-        for (const dtb::cc::Def& d : dtb::cc::kDefs) addParam(ccParam(d));
+        for (int i = 0; i < dtb::cc::kLegacyCount; ++i) addParam(ccParam(dtb::cc::kDefs[i]));
         addParam(displayParam("d_status", "Status", kNumStatus - 1));
         addParam(displayParam("d_sample", "Sample", 1023));
         mpc::Param read = mpc::boolParam("read", "Read", false);
         read.automatable = false;
         addParam(read);
+        for (int i = dtb::cc::kLegacyCount; i < dtb::cc::kCount; ++i) addParam(ccParam(dtb::cc::kDefs[i]));
+        {
+            using namespace dtb::views;
+            const char* ids[kFrameParams] = {"d_src", "d_fcurve", "d_fenv", "d_lfo1", "d_lfo2", "d_lfo3"};
+            const char* names[kFrameParams] = {"SrcView", "FltView", "FEnvView", "Lfo1View", "Lfo2View", "Lfo3View"};
+            const int lfo = kLfoWaves * kLfoDepthLevels * kLfoSpeedSteps;
+            const int counts[kFrameParams] = {kSrcStartSteps * kSrcLengthSteps, kFltrFreqSteps * kFltrResoSteps,
+                                              kFenvDepthLevels * kFenvDecaySteps, lfo, lfo, lfo};
+            for (int i = 0; i < kFrameParams; ++i) addParam(displayParam(ids[i], names[i], counts[i] - 1));
+        }
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
 
-        static_assert(kNumParams >= kAfterCc, "parameter order");
+        static_assert(kStatus == 29 && kRead == 31 && kFirstLfo3 == 32, "parameter order is append-only");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
         addProgram("Main", {0, 0, kDefaultExtraMs, 0});
 
@@ -137,6 +151,7 @@ public:
         sender_.rebaseline(v);
         for (bool& p : notifyPending_) p = false;
         shownStatus_ = shownSample_ = -1;   // tell the MPC both lines again ...
+        for (int& f : shownFrame_) f = -1;
         displayHold_ = kLoadHoldFrames;     // ... and once more after the MPC's load hold
     }
 
@@ -150,13 +165,19 @@ public:
             out = statusText(statusCode(mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1)));
             return true;
         }
+        if (index >= kFirstFrame && index < kAfterFrames)   // a picture's frame: no text (none a saved state could make stale)
+        {
+            out = " ";
+            return true;
+        }
         if (index == kSample)
         {
             out = sampleText(mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1));
             return true;
         }
-        if (index < kFirstCc || index >= kAfterCc) return false;
-        const dtb::cc::Def& d = dtb::cc::kDefs[index - kFirstCc];
+        const int control = controlOf(index);
+        if (control < 0) return false;
+        const dtb::cc::Def& d = dtb::cc::kDefs[control];
         char buf[16];
         const int v = (int) std::lround(plain);
         if (d.kind == dtb::cc::Kind::Bipolar) std::snprintf(buf, sizeof buf, "%d", v - 64);
@@ -218,7 +239,7 @@ public:
                 const int i = sender_.inbound(in.cc, in.value, v, value);
                 if (i < 0) continue;
                 v[i] = value;
-                set(kFirstCc + i, (float) value);
+                set(paramOf(i), (float) value);
                 notifyPending_[i] = true;
             }
         }
@@ -227,7 +248,7 @@ public:
         for (int i = 0; i < dtb::cc::kCount && told < kMaxNotifications; ++i)
             if (notifyPending_[i])
             {
-                notifyHostParameterChanged(kFirstCc + i);
+                notifyHostParameterChanged(paramOf(i));
                 notifyPending_[i] = false;
                 ++told;
             }
@@ -242,7 +263,11 @@ public:
             lastRead_ = read;
             dtb::midi::requestSamples();
         }
-        if (displayHold_ > 0 && (displayHold_ -= n) <= 0) shownStatus_ = shownSample_ = -1;
+        if (displayHold_ > 0 && (displayHold_ -= n) <= 0)
+        {
+            shownStatus_ = shownSample_ = -1;
+            for (int& f : shownFrame_) f = -1;
+        }
         const int status = statusCode(source);
         uint32_t serial = 0;
         if (channel >= 0) dtb::midi::sampleName(channel, nullptr, 0, &serial);
@@ -261,6 +286,18 @@ public:
             shownSample_ = sampleKey;
             ++told;
         }
+        // The pictures: a frame the MPC was not told yet is told now, or in a later block
+        // when this one's notifications are used up.
+        const dtb::views::Frames fr = dtb::views::compute(v);
+        const int frames[dtb::views::kFrameParams] = {fr.src, fr.fltrCurve, fr.fltrEnv, fr.lfo[0], fr.lfo[1], fr.lfo[2]};
+        for (int i = 0; i < dtb::views::kFrameParams && told < kMaxNotifications; ++i)
+            if (frames[i] != shownFrame_[i])
+            {
+                set(kFirstFrame + i, (float) frames[i]);
+                notifyHostParameterChanged(kFirstFrame + i);
+                shownFrame_[i] = frames[i];
+                ++told;
+            }
 
         float* outs[2] = {outL, outR};
         float targetGain = dbToGain(get(kVolume));
@@ -310,6 +347,18 @@ private:
         }
     }
 
+    // Control i of cc::kDefs <-> its parameter index (LFO3 sits after Read).
+    static int paramOf(int control)
+    {
+        return control < dtb::cc::kLegacyCount ? kFirstCc + control : kFirstLfo3 + control - dtb::cc::kLegacyCount;
+    }
+    static int controlOf(int param)
+    {
+        if (param >= kFirstCc && param < kStatus) return param - kFirstCc;
+        if (param >= kFirstLfo3 && param < kAfterControls) return dtb::cc::kLegacyCount + param - kFirstLfo3;
+        return -1;
+    }
+
     static mpc::Param displayParam(const char* id, const char* name, int max)
     {
         mpc::Param p = mpc::intParam(id, name, 0, max, 0);
@@ -342,7 +391,7 @@ private:
 
     void ccValues(int* v) const
     {
-        for (int i = 0; i < dtb::cc::kCount; ++i) v[i] = getInt(kFirstCc + i);
+        for (int i = 0; i < dtb::cc::kCount; ++i) v[i] = getInt(paramOf(i));
     }
 
     dtb::InstanceStats* slot_ = nullptr;
@@ -354,6 +403,7 @@ private:
     int displayHold_ = 0;
     int lastSource_ = -1;
     int lastRead_ = -1;
+    int shownFrame_[dtb::views::kFrameParams] = {-1, -1, -1, -1, -1, -1};   // what the MPC was last told
     dtb::StreamReader reader_;
     float gain_ = 1.0f;
 };

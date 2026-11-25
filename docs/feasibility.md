@@ -248,3 +248,60 @@ Built from `feat/dttrack-v2` (with the fixes below), installed with `mpc_remote.
 - Sample names: all 16 read on connect; reads now only on connect, Source change and the Read button.
 - Not done yet: the null test of instance alignment (two instances, Invert, both orders of adding) and whether
   `host_nanos` is one value per host cycle across instances.
+
+## Step 8: pictures on the plugin screen, spike (2026-11-25)
+
+Question: can DT Track show small Digitakt-like pictures (filter curve, envelope) that change while a knob turns,
+cheaply? The plugin cannot draw on the MPC; only the skin (TUI.json) can. Spike build:
+`build.py plugins/DTTrack --define DTTRACK_TEST_VIEW=1 && python3 tools/make_skin.py --into-build` adds a VIEW
+tab with Freq, Reso, Attack, Decay knobs and, under them:
+
+- a **film strip** `view_filter.png` (`tools/make_views.py`, pure Python): the filter's response curve, 128
+  frames of 400 x 120 (32 Freq x 4 Reso steps), one vertical PNG of 400 x 15360, 327 KB. Bound to a hidden
+  display parameter "View" that the plugin computes from Freq and Reso and tells the MPC on change;
+- the MPC's native **Envelope** widget, type `AD`, bound straight to the Attack and Decay parameters.
+
+Results on the Live III:
+- Both render. Both follow the knobs smoothly while turning.
+- Memory: the MPC process grew by 2.7 MB with DT Track loaded and VIEW open (387.8 → 390.6 MB RSS); the
+  decoded strip (~25 MB) does not show in the process. 5.5 GB of 8 GB available.
+- CPU: the MPC app stayed at ~52 % of one core (of 8) whether the knobs were turned or not.
+- Automation: recording while turning Freq records only Freq. The hidden View parameter (and Status, Sample)
+  is not recorded.
+- `host_sim`: a computed display parameter must not show its number as text (state round-trip compares the
+  text); View shows " ".
+- Not tried: dragging the envelope's handles on the touch screen, film strips taller than 15360 px.
+
+## Step 9: device check for section pages (2026-11-25)
+
+Spike build again (`DTTRACK_TEST_VIEW`), VIEW tab now laid out like a section page: rows 0-2 `"empty"`,
+Freq, Reso, Attack, Decay in the bottom row; pictures above them. Answers for the design's open questions:
+
+- **Q-Link banks (`BANKS`)**: with `RowTopDown` and the top three rows empty, Q-Link 1 moves Freq without
+  touching the screen: the MPC opens the bank that has controls. `RowTopDown` stays for every page.
+- **Tall strips (`MAX_STRIP_PX`)**: a 400 x 20480 px strip (128 frames of 160 px) renders and follows its
+  parameter. 20480 px is fine; the 16384 px limit is lifted to at least 20480.
+- **Alpha (`ALPHA_OK`)**: an RGBA PNG (50 % white band) over the filter strip shows the curve through the band.
+  Layered pictures work.
+- **Envelope dragging (`ENVELOPE_DRAG_OK`)**: dragging the AD Envelope's handles on the touch screen moves
+  Attack and Decay normally.
+- **Memory**: MPC RSS 392.7 MB with no DT Track, 393.4 MB with one (VIEW open), 393.4 MB with four (every tab
+  of each visited). Pictures cost nothing per instance; they appear to be loaded once.
+
+## Step 10: section pages with pictures on the MPC (2026-11-25)
+
+Normal build of `feat/dttrack-views`: pages MAIN, SRC, FLTR, AMP, FX, LFO1, LFO2, LFO3; LFO3 added.
+
+- All 8 tabs show and are reachable (tabs 7 and 8 too); on every section page the four Q-Links turn that
+  page's knobs and the picture follows them.
+- LFO3's Speed, Depth, Destination and Wave change LFO 3 on the DT2's screen: the CCs (78/62, 86/63, 28, 29)
+  are right.
+- Frame choice: LFO Depth exactly 0 draws a flat line, one click either way a small wave; every Wave at full
+  depth has its shape; Freq and Reso at maximum put the resonance hump at the right edge.
+- Recording while turning Freq and Reso on FLTR records only Freq and Reso; no hidden frame parameter.
+- Save and reload: the Digitakt's sound does not change (nothing sent), the pictures show the project's values.
+- CPU: the MPC app stayed flat (~37 % of one core in that state) whether knobs were turned or not.
+- **Memory: the pictures live in shared memory, not in the MPC process** (VmRSS barely moves). They are decoded
+  once for all instances: with the first version (211 MB of strips, about 3 bytes a pixel) `Shmem` grew by
+  214 MB with one instance and by 0 more with four. Dima chose smaller pictures: now 119 MB of strips,
+  `Shmem` +124 MB, `MemAvailable` −107 MB. `tools/test_make_views.py` keeps the total under 125 MB.

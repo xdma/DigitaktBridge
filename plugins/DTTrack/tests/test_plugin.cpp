@@ -6,6 +6,7 @@
 // Built by run.sh with src/DTTrack.cpp and src/bridge.cpp (its desktop stub: silence).
 #include "midi.h"
 #include "cc_params.h"
+#include "views.h"
 #include "mpc_vst2_abi.h"
 
 #include <cstdio>
@@ -18,7 +19,7 @@ extern "C" AEffect* VSTPluginMain(audioMasterCallback host);
 
 // ---- the stand-in for midi.cpp ----
 namespace dtb::midi {
-Port g_ports[4];
+Port g_ports[16];   // one per Plug the test creates
 int g_next = 0;
 Port* acquire() { Port* p = &g_ports[g_next++]; p->used.store(1); return p; }
 void release(Port* p) { if (p) p->used.store(0); }
@@ -56,6 +57,11 @@ VstIntPtr host(AEffect*, VstInt32 opcode, VstInt32 index, VstIntPtr, void*, floa
 
 constexpr int kBlock = 128;
 constexpr int kFirstCc = 4;   // Volume, Source, Extra, Transpose, then cc_params.h's table
+constexpr int kLegacyCc = 25;   // controls right after Transpose; the rest (LFO3) after Read
+constexpr int kStatusIdx = kFirstCc + kLegacyCc;   // 29
+constexpr int kFirstLfo3 = kStatusIdx + 3;          // after Status, Sample, Read: 32
+constexpr int kFirstFrame = kFirstLfo3 + 4;          // SrcView, FltView, FEnvView, Lfo1View..Lfo3View: 36..41
+constexpr int kFrameCounts[6] = {256, 128, 144, 189, 189, 189};
 
 struct Plug
 {
@@ -107,8 +113,32 @@ struct Plug
 int ccIndex(const char* id)
 {
     for (int i = 0; i < dtb::cc::kCount; ++i)
-        if (!std::strcmp(dtb::cc::kDefs[i].id, id)) return kFirstCc + i;
+        if (!std::strcmp(dtb::cc::kDefs[i].id, id)) return i < kLegacyCc ? kFirstCc + i : kFirstLfo3 + i - kLegacyCc;
     return -1;
+}
+
+std::string paramName(AEffect* e, int index)
+{
+    char name[64] = "";
+    e->dispatcher(e, effGetParamName, index, 0, name, 0);
+    return name;
+}
+
+// A saved state with only the parameters that existed before LFO3 (indices 0..31).
+std::vector<uint8_t> oldChunk(const std::vector<uint8_t>& full)
+{
+    std::vector<uint8_t> out(full.begin(), full.begin() + 12);
+    size_t pos = 12;
+    uint32_t kept = 0;
+    for (int k = 0; k < 32; ++k, ++kept)
+    {
+        const size_t len = 1 + full[pos] + 8;
+        out.insert(out.end(), full.begin() + (long) pos, full.begin() + (long) (pos + len));
+        pos += len;
+    }
+    for (int i = 0; i < 4; ++i) out[8 + i] = (uint8_t) (kept >> (8 * i));
+    out.insert(out.end(), {0, 0, 0, 0});   // no extra state
+    return out;
 }
 
 } // namespace
@@ -116,6 +146,86 @@ int ccIndex(const char* id)
 int main()
 {
     const int freq = ccIndex("f_freq");
+    dtb::midi::Port* qPort = nullptr;   // the port of instance q below, read after q is gone
+    {
+        Plug p;
+        check(paramName(p.e, 31) == "Read" && paramName(p.e, 28) == "LFO2 Wav" && paramName(p.e, 29) == "Status",
+              "old_indices_kept: parameters 0..31 keep their places");
+        check(paramName(p.e, 32) == "LFO3 Spd" && paramName(p.e, 33) == "LFO3 Dep" && paramName(p.e, 34) == "LFO3 Dst" &&
+                  paramName(p.e, 35) == "LFO3 Wav",
+              "old_indices_kept: LFO3 is parameters 32..35");
+    }
+    {
+        // A project saved before LFO3 existed: loads intact, LFO3 at defaults, nothing sent.
+        Plug a;
+        a.setPlain(freq, 30, 127);
+        a.setPlain(1, 3, 20);   // Source = Track 3
+        void* chunk = nullptr;
+        const VstIntPtr size = a.e->dispatcher(a.e, effGetChunk, 0, 0, &chunk, 0);
+        const std::vector<uint8_t> old = oldChunk(std::vector<uint8_t>((uint8_t*) chunk, (uint8_t*) chunk + size));
+        Plug b;
+        b.process(2);
+        b.sent();
+        check(b.e->dispatcher(b.e, effSetChunk, 0, (VstIntPtr) old.size(), (void*) old.data(), 0) == 1, "old_state_loads: accepted");
+        b.process(400);
+        check(std::fabs(b.e->getParameter(b.e, freq) * 127 - 30) < 0.5f && std::fabs(b.e->getParameter(b.e, 1) * 20 - 3) < 0.5f,
+              "old_state_loads: Freq and Source intact");
+        check(std::fabs(b.e->getParameter(b.e, 33) - 0.5f) < 0.001f && b.e->getParameter(b.e, 34) == 0.0f,
+              "old_state_loads: LFO3 at defaults");
+        check(b.sent().empty(), "old_state_loads: nothing sent");
+    }
+    {
+        // The pictures' hidden frame parameters.
+        const char* names[6] = {"SrcView", "FltView", "FEnvView", "Lfo1View", "Lfo2View", "Lfo3View"};
+        Plug p;
+        bool named = true, blank = true;
+        for (int i = 0; i < 6; ++i)
+        {
+            named &= paramName(p.e, kFirstFrame + i) == names[i];
+            char text[64] = "x";
+            p.e->dispatcher(p.e, effGetParamDisplay, kFirstFrame + i, 0, text, 0);
+            blank &= std::string(text) == " ";
+            named &= p.e->dispatcher(p.e, effCanBeAutomated, kFirstFrame + i, 0, nullptr, 0) == 0;
+        }
+        check(named, "frame params: SrcView..Lfo3View at 36..41, not automatable");
+        check(blank, "frame_text_blank: frame params show no text");
+        const auto frame = [&](int i) { return (int) std::lround(p.e->getParameter(p.e, kFirstFrame + i) * (kFrameCounts[i] - 1)); };
+        p.process(400);
+        p.sent();
+        std::memset(g_automate, 0, sizeof g_automate);
+        p.setPlain(freq, 10, 127);
+        p.process(2);
+        check(g_automate[kFirstFrame + 1] == 1 && frame(1) == dtb::views::filterCurveFrame(10, 0),
+              "freq_moves_picture: Freq tells the filter curve frame once");
+        std::memset(g_automate, 0, sizeof g_automate);
+        p.setPlain(ccIndex("a_pan"), 20, 127);
+        p.process(2);
+        check(g_automate[kFirstFrame + 1] == 0, "freq_moves_picture: an unrelated control leaves it alone");
+        p.process(20);   // past the 50 ms echo guard of the Freq just sent
+        p.port->in.push(dtb::midi::InCC{74, 100});
+        p.process(2);
+        check(frame(1) == dtb::views::filterCurveFrame(100, 0), "inbound_cc_moves_picture: the Digitakt's encoder moves it");
+
+        // Many changes in one block: frames still told, once each, in later blocks.
+        std::memset(g_automate, 0, sizeof g_automate);
+        const uint8_t ccs[] = {74, 75, 77, 71, 79, 81, 90, 89, 16, 20, 21, 23, 84, 85, 12, 57,
+                               102, 109, 106, 112, 119, 116, 78, 86, 29};
+        for (uint8_t c : ccs) p.port->in.push(dtb::midi::InCC{c, 3});
+        p.process(4);
+        bool once = true;
+        for (int i = 0; i < 6; ++i) once &= g_automate[kFirstFrame + i] == 1;
+        check(once, "frames_told_after_budget: every changed frame told exactly once");
+        p.sent();
+
+        // Source = Main: no channel, pictures still follow, nothing is sent.
+        p.setPlain(1, 0, 20);
+        p.process(400);
+        p.sent();
+        p.setPlain(freq, 120, 127);
+        p.process(2);
+        check(frame(1) == dtb::views::filterCurveFrame(120, 0) && p.sent().empty(),
+              "pictures_follow_without_channel: Main moves the picture, sends nothing");
+    }
     {
         Plug p;
         p.process(10);
@@ -177,7 +287,7 @@ int main()
         check(s.size() == 1 && s[0].channel == 2 && s[0].a == 62, "Source Track 3: notes on channel 3, no CCs on the switch");
 
         // The text lines (display parameters after the controls).
-        const int statusIdx = kFirstCc + dtb::cc::kCount, sampleIdx = statusIdx + 1;
+        const int statusIdx = kStatusIdx, sampleIdx = statusIdx + 1;
         char text[256] = "";
         q.e->dispatcher(q.e, effGetParamDisplay, statusIdx, 0, text, 0);
         check(std::string(text) == "Not running", "status line: the desktop bridge is not running");
@@ -210,11 +320,12 @@ int main()
         q.midi(0x90, 62, 90);   // held through the end (released by unload, checked below)
         q.process(1);
         q.sent();
+        qPort = q.port;
     }
     // q was destroyed with note 62 held: its port got the note-off.
     dtb::midi::OutEvent o;
     bool released = false;
-    while (dtb::midi::g_ports[1].out.pop(o)) released |= o.kind == dtb::midi::kNoteOff && o.a == 62 && o.channel == 2;
+    while (qPort && qPort->out.pop(o)) released |= o.kind == dtb::midi::kNoteOff && o.a == 62 && o.channel == 2;
     check(released, "unload releases a held note");
 
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
