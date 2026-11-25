@@ -222,3 +222,29 @@ app and the old DT Track. Digitakt II OS 1.17, MIDI CONFIG as in `plugins/DTTrac
   DT Track v2 polled the same read every 5 s; now it reads only on connect, on a Source change and on its
   Read button (Dima's choice).
 - Not checked yet: whether the MPC records or passes on the Digitakt's encoder CCs on the DT Track MPC track.
+
+## Step 7: DT Track v2 on the MPC (2026-11-25)
+
+Built from `feat/dttrack-v2` (with the fixes below), installed with `mpc_remote.py add`, DT Multi removed.
+
+- **Skin**: the first install showed an empty grey screen (audio fine). The two text-line labels that
+  `make_skin.py` inserts were version 1 component entries; the MPC needs version 2. Fixed; tabs and both lines
+  show.
+- **Q-Link banks**: gen_ui banks by columns, so on the Live III's four knobs one bank held Freq, Attack, Tune,
+  Delay. `make_skin.py` now sets `RowTopDown` banks with row focus rectangles: each bank is one Digitakt section
+  (filter, amp, source, FX; LFO 1, LFO 2; on MAIN Source/Volume/Extra/Transpose, then Mute/Read). Checked.
+- Audio: start without a click, Source changes crossfade cleanly. Steady play: 3 underruns and 1 resync at
+  start-up, none over the next 70 s (Extra 4 ms; `lag` 250-400 frames against `target` 547).
+- Notes: pads play Digitakt track 1, Transpose shifts them, an MPC sequence plays it, STOP with a held pad leaves
+  no stuck note.
+- CC map: all 16 SOUND controls, the 8 LFO controls and Mute change the right parameter on the DT2 (OS 1.17).
+  The DT2 has a third LFO that DT Track does not offer yet (T-1806).
+- Knobs follow the Digitakt's encoders, and while the MPC records, that movement is **recorded as automation**
+  on the DT Track MPC track (played back, the plugin sends it to the Digitakt again). Kept for now; Dima will
+  try it in use.
+- Project save and reload sends nothing: the Digitakt's sound stayed as it was.
+- Unplug and replug the Digitakt while playing: status goes to searching and back to Connected with the sample
+  name; audio, pads and knobs all come back.
+- Sample names: all 16 read on connect; reads now only on connect, Source change and the Read button.
+- Not done yet: the null test of instance alignment (two instances, Invert, both orders of adding) and whether
+  `host_nanos` is one value per host cycle across instances.
