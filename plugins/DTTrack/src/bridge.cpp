@@ -41,10 +41,11 @@ double nowSeconds()
 
 // Desktop builds (host simulator): no Overbridge, the plugin outputs silence.
 namespace dtb {
-namespace { float g_silence[kRingFrames * kChannels]; InstanceStats g_slot; }
+namespace { float g_silence[kRingFrames * kChannels]; InstanceStats g_slot; State g_testState = kStopped; }
 InstanceStats* acquire() { return &g_slot; }
 void release(InstanceStats*) {}
-State state() { return kStopped; }
+void testSetState(State s) { g_testState = s; }
+State state() { return g_testState; }
 const float* ring() { return g_silence; }
 uint64_t written() { return 0; }
 bool model(Model&) { return false; }
@@ -185,8 +186,31 @@ bool sleepWhileRunning(double seconds)
     return g_run.load();
 }
 
+// For each instance, the pairs the other live instances play (its status line warns about doubles).
+// Live: it processed since the last walk (a muted or stopped track's instance does not count).
+void publishOthers()
+{
+    static uint32_t lastBlocks[kMaxSlots];
+    uint32_t live[kMaxSlots];
+    for (int i = 0; i < kMaxSlots; ++i)
+    {
+        InstanceStats& s = g_slots[i];
+        const uint32_t b = s.blocks.load(std::memory_order_relaxed);
+        live[i] = s.used.load() && b != lastBlocks[i] ? s.sourceMask.load(std::memory_order_relaxed) : 0;
+        lastBlocks[i] = b;
+    }
+    for (int i = 0; i < kMaxSlots; ++i)
+    {
+        uint32_t others = 0;
+        for (int j = 0; j < kMaxSlots; ++j)
+            if (j != i) others |= live[j];
+        g_slots[i].othersMask.store(others, std::memory_order_relaxed);
+    }
+}
+
 void writeStatus(double& lastT, uint64_t& lastW)
 {
+    publishOthers();
     const double t = nowSeconds();
     const uint64_t w = g_written.load(std::memory_order_acquire);
     const double measured = (lastT > 0 && t > lastT) ? (double) (w - lastW) / (t - lastT) : 0;
@@ -364,7 +388,12 @@ InstanceStats* acquire()
 void release(InstanceStats* slot)
 {
     std::lock_guard<std::mutex> lock(g_life);
-    if (slot) slot->used.store(0);
+    if (slot)
+    {
+        slot->sourceMask.store(0);
+        slot->othersMask.store(0);
+        slot->used.store(0);
+    }
     if (--g_refs == 0)
     {
         g_run.store(false);

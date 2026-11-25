@@ -5,6 +5,7 @@
 //
 // Built by run.sh with src/DTTrack.cpp and src/bridge.cpp (its desktop stub: silence).
 #include "midi.h"
+#include "bridge.h"
 #include "cc_params.h"
 #include "mpc_vst2_abi.h"
 
@@ -332,6 +333,37 @@ void testSourceSet()
               "toggles_budget: pads told once even when 25 encoder moves come in the same block");
         b.sent();
     }
+    {
+        // The status line warns about a pair another live instance also plays (the desktop stub has one
+        // shared slot; the test plays the bridge's part).
+        dtb::testSetState(dtb::kStreaming);
+        dtb::InstanceStats* slot = dtb::acquire();
+        Plug p;
+        p.process(400);
+        clearAutomate();
+        slot->othersMask.store(1u << 1);
+        p.process(2);
+        char text[64] = "";
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
+        check(std::string(text) == "Track 1 also on another DT" && g_automate[kStatusIdx] >= 1,
+              "status_warns: Track 1 on another instance too");
+        clearAutomate();
+        slot->othersMask.store(0);
+        p.process(2);
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
+        check(std::string(text) == "Connected" && g_automate[kStatusIdx] >= 1, "status_warns: gone when the other stops");
+        setSrc(p, 1, false);
+        p.process(2);
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
+        check(std::string(text) == "No source on", "status_no_source: nothing on");
+        setSrc(p, 3, true);
+        setSrc(p, 4, true);
+        p.process(2);
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx + 1, 0, text, 0);
+        check(std::string(text) == "MIDI off: several tracks", "sample_line: Auto with two tracks says why");
+        slot->othersMask.store(0);
+        dtb::testSetState(dtb::kStopped);
+    }
 }
 
 } // namespace
@@ -467,7 +499,7 @@ int main()
         q.process(2);
         check(dtb::midi::g_requests == requests, "a Source change does not read the sample names (only connect and Read do)");
         q.e->dispatcher(q.e, effGetParamDisplay, sampleIdx, 0, text, 0);
-        check(std::string(text) == "BD Booming", "sample line: the track's sample name");
+        check(std::string(text) == "T1: BD Booming", "sample line: the MIDI track and its sample name");
         clearAutomate();
         dtb::midi::g_serial = 2;   // the sample changed on the Digitakt
         q.process(1);

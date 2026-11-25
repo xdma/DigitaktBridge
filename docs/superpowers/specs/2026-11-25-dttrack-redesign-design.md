@@ -152,9 +152,10 @@ The source index order is the Overbridge pair order of `bridge.h` (0 Main, 1-16 
 
 - In `parameterChanged`: legacy Source changed → every toggle off except that source; a toggle turned **on** →
   if it is Main, the others off; otherwise Main off. Turning off triggers nothing (so the re-entrant `set()` calls
-  end). An atomic "editing" counter is raised for the length of the handler.
-- In `process()`, every block, unless the editing counter is nonzero: if Main and another source are both on
-  (writes from two threads interleaved), Main goes off.
+  end).
+- `process()` never writes the toggles: if Main and another source are both on (writes from two threads crossed),
+  it plays and routes MIDI as if Main were off, and the next tap makes the pads consistent. (A Main-off written by
+  `process()` raced with the rule being applied on another thread and could leave an empty set: seen in the tests.)
 - Pads redraw through notifications: `process()` keeps, per toggle, the value it last told the MPC and notifies
   only the differences, sharing the 24-per-block budget with the CC notifications (whatever does not fit goes
   next block). After a load hold (`kLoadHoldFrames`) the toggles are told again, as the text lines are.

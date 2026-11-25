@@ -1,0 +1,114 @@
+// status_text.h - what DT Track's two text lines on MAIN say.
+//
+// Line 1 (status): the connection, or a warning that a source of this instance is doubled by
+// another live DT Track (the same pair on both, or Main on one and a track or return on the
+// other: Main holds them already). Line 2 (sample): the MIDI track's sample name, or why no MIDI
+// goes out. The MPC copies display text into 32 bytes: every text here is ASCII and at most 31.
+//
+// The status is shown through a display parameter whose value is code(): a new message or pair is
+// a new value, so the MPC asks for the text again.
+#pragma once
+
+#include "source_set.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <string>
+
+namespace dtb::status {
+
+enum Msg : int
+{
+    kStopped = 0, kSearching, kStarting, kUsbError, kConnected, kNoMidiPort, kNoSource,
+    kAlsoOnOther, kAlsoInMain, kMainDoubles, kNumMsg
+};
+
+struct Status
+{
+    Msg msg;
+    int pair;   // the doubled pair for the three warnings, else 0
+};
+
+// The returns and the tracks: what Main already holds. (Input reaches Main only if the Digitakt
+// routes it there, so it is not counted.)
+constexpr uint32_t kInMain = sources::kTracks | (1u << 17) | (1u << 18) | (1u << 19);
+
+inline int lowest(uint32_t m)
+{
+    int s = 0;
+    while (!((m >> s) & 1u)) ++s;
+    return s;
+}
+
+// bridgeState: dtb::State (0 stopped, 1 searching, 2 starting, 3 streaming, 4 error).
+inline Status compute(int bridgeState, bool midiPortUp, int midiTrack, uint32_t mask, uint32_t others)
+{
+    switch (bridgeState)
+    {
+        case 1: return {kSearching, 0};
+        case 2: return {kStarting, 0};
+        case 3: break;
+        case 4: return {kUsbError, 0};
+        default: return {kStopped, 0};
+    }
+    if (mask == 0) return {kNoSource, 0};
+    if (const uint32_t d = mask & others) return {kAlsoOnOther, lowest(d)};
+    if ((mask & sources::kMain) && (others & kInMain)) return {kMainDoubles, lowest(others & kInMain)};
+    if ((others & sources::kMain) && (mask & kInMain)) return {kAlsoInMain, lowest(mask & kInMain)};
+    if (midiTrack >= 0 && !midiPortUp) return {kNoMidiPort, 0};
+    return {kConnected, 0};
+}
+
+inline int code(Status s) { return (int) s.msg * 32 + s.pair; }
+inline Status decode(int c)
+{
+    if (c < 0 || c >= kNumMsg * 32) return {kStopped, 0};
+    return {(Msg) (c / 32), c % 32};
+}
+
+inline std::string pairName(int pair)
+{
+    static const char* kNames[] = {"Main", "Delay", "Reverb", "Chorus", "Input"};
+    if (pair >= 1 && pair <= 16) return "Track " + std::to_string(pair);
+    if (pair == 0) return kNames[0];
+    if (pair >= 17 && pair <= 20) return kNames[pair - 16];
+    return "?";
+}
+
+inline std::string text(Status s)
+{
+    switch (s.msg)
+    {
+        case kStopped: return "Not running";
+        case kSearching: return "Looking for the Digitakt (USB)";
+        case kStarting: return "Starting Overbridge...";
+        case kUsbError: return "USB error: replug the Digitakt";
+        case kConnected: return "Connected";
+        case kNoMidiPort: return "Connected, MIDI port not found";
+        case kNoSource: return "No source on";
+        case kAlsoOnOther: return pairName(s.pair) + " also on another DT";
+        case kAlsoInMain: return pairName(s.pair) + " also in a Main DT";
+        case kMainDoubles: return "Main doubles " + pairName(s.pair);
+        default: return " ";
+    }
+}
+
+// midiChoice: 0 Auto, 1 Off, 2.. Track n. name: the MIDI track's sample name, or nullptr.
+inline std::string sampleLine(int midiChoice, uint32_t mask, int midiTrack, const char* name)
+{
+    if (midiTrack >= 0)
+    {
+        std::string line = "T" + std::to_string(midiTrack + 1);
+        if (!name) return line;
+        line += ": ";
+        line += name;
+        if (line.size() > 31) line.resize(31);
+        return line;
+    }
+    if (midiChoice == 1) return "MIDI off";
+    const uint32_t t = mask & sources::kTracks;
+    if (midiChoice == 0 && (t & (t - 1)) != 0) return "MIDI off: several tracks";
+    return " ";
+}
+
+} // namespace dtb::status

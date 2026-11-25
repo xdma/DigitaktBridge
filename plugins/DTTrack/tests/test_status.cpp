@@ -1,0 +1,67 @@
+// test_status.cpp - the status and sample lines (status_text.h): which message, its text, the
+// 31-byte limit of the MPC's display strings.
+#include "status_text.h"
+
+#include <cstdio>
+#include <string>
+
+namespace {
+int g_failures = 0;
+void check(bool ok, const char* what)
+{
+    std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++g_failures;
+}
+bool fits(const std::string& s)
+{
+    if (s.size() > 31) return false;
+    for (unsigned char c : s) if (c < 32 || c > 126) return false;
+    return true;
+}
+constexpr int kStreaming = 3;   // bridge.h State
+uint32_t bit(int s) { return 1u << s; }
+} // namespace
+
+int main()
+{
+    using namespace dtb::status;
+    bool all = true;
+    for (int m = 0; m < kNumMsg; ++m)
+        for (int p = 0; p < 21; ++p) all &= fits(text(Status{(Msg) m, p}));
+    check(all, "texts_fit: every status text is ASCII and at most 31 bytes");
+
+    Status s = compute(kStreaming, true, 4, bit(5), bit(5));
+    check(s.msg == kAlsoOnOther && s.pair == 5 && text(s) == "Track 5 also on another DT", "dup_same_track");
+    s = compute(kStreaming, true, -1, bit(17), bit(17) | bit(3));
+    check(text(s) == "Delay also on another DT", "dup_same_return");
+    s = compute(kStreaming, true, -1, bit(0), bit(3) | bit(9));
+    check(s.msg == kMainDoubles && text(s) == "Main doubles Track 3", "dup_main_here");
+    s = compute(kStreaming, true, 2, bit(3), bit(0));
+    check(s.msg == kAlsoInMain && text(s) == "Track 3 also in a Main DT", "dup_main_elsewhere");
+    s = compute(kStreaming, true, 2, bit(3), bit(4));
+    check(s.msg == kConnected && text(s) == "Connected", "no_dup: different tracks");
+    s = compute(kStreaming, true, -1, bit(20), bit(0));
+    check(s.msg == kConnected, "input_not_in_main: Input on one, Main on another is no double");
+    check(compute(kStreaming, true, -1, 0, 0).msg == kNoSource && text(Status{kNoSource, 0}) == "No source on", "no_source");
+    check(compute(kStreaming, false, 2, bit(3), 0).msg == kNoMidiPort, "no_midi_port: a MIDI track but no port");
+    check(compute(kStreaming, false, -1, bit(3) | bit(4), 0).msg == kConnected, "no_midi_port: no MIDI track, no complaint");
+    check(compute(1, true, 0, bit(1), bit(1)).msg == kSearching, "not_streaming: no warnings while searching");
+    bool round = true;
+    for (int m = 0; m < kNumMsg; ++m)
+        for (int p = 0; p < 21; ++p)
+        {
+            const Status d = decode(code(Status{(Msg) m, p}));
+            round &= d.msg == m && d.pair == p;
+        }
+    check(round, "code_roundtrip: decode(code(s)) == s");
+
+    check(sampleLine(0, bit(5), 4, "PC Track") == "T5: PC Track", "sample_line: the MIDI track's sample");
+    check(sampleLine(0, bit(5) | bit(6), -1, nullptr) == "MIDI off: several tracks", "sample_line: Auto, several tracks");
+    check(sampleLine(1, bit(5), -1, nullptr) == "MIDI off", "sample_line: Off");
+    check(sampleLine(0, bit(17), -1, nullptr) == " ", "sample_line: no track, nothing");
+    const std::string longName(40, 'x');
+    const std::string cut = sampleLine(12, bit(1), 10, longName.c_str());
+    check(cut.size() == 31 && cut.compare(0, 5, "T11: ") == 0, "sample_line: a long name is cut to 31 bytes");
+    std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
+    return g_failures ? 1 : 0;
+}
