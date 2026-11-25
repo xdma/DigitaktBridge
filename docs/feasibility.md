@@ -248,3 +248,26 @@ Built from `feat/dttrack-v2` (with the fixes below), installed with `mpc_remote.
 - Sample names: all 16 read on connect; reads now only on connect, Source change and the Read button.
 - Not done yet: the null test of instance alignment (two instances, Invert, both orders of adding) and whether
   `host_nanos` is one value per host cycle across instances.
+
+## Step 8: pictures on the plugin screen, spike (2026-11-25)
+
+Question: can DT Track show small Digitakt-like pictures (filter curve, envelope) that change while a knob turns,
+cheaply? The plugin cannot draw on the MPC; only the skin (TUI.json) can. Spike build:
+`build.py plugins/DTTrack --define DTTRACK_TEST_VIEW=1 && python3 tools/make_skin.py --into-build` adds a VIEW
+tab with Freq, Reso, Attack, Decay knobs and, under them:
+
+- a **film strip** `view_filter.png` (`tools/make_views.py`, pure Python): the filter's response curve, 128
+  frames of 400 x 120 (32 Freq x 4 Reso steps), one vertical PNG of 400 x 15360, 327 KB. Bound to a hidden
+  display parameter "View" that the plugin computes from Freq and Reso and tells the MPC on change;
+- the MPC's native **Envelope** widget, type `AD`, bound straight to the Attack and Decay parameters.
+
+Results on the Live III:
+- Both render. Both follow the knobs smoothly while turning.
+- Memory: the MPC process grew by 2.7 MB with DT Track loaded and VIEW open (387.8 → 390.6 MB RSS); the
+  decoded strip (~25 MB) does not show in the process. 5.5 GB of 8 GB available.
+- CPU: the MPC app stayed at ~52 % of one core (of 8) whether the knobs were turned or not.
+- Automation: recording while turning Freq records only Freq. The hidden View parameter (and Status, Sample)
+  is not recorded.
+- `host_sim`: a computed display parameter must not show its number as text (state round-trip compares the
+  text); View shows " ".
+- Not tried: dragging the envelope's handles on the touch screen, film strips taller than 15360 px.

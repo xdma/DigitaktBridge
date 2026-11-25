@@ -70,6 +70,52 @@ def label(index, name, bounds, colour, height):
     return json.dumps(entry)
 
 
+def entry(name, ctype, data, mapping, bounds, focus="No"):
+    return json.dumps({
+        "version": 2,
+        "componentData": {"version": 1, "name": name, "type": ctype, "data": data},
+        "handle remapping": {"version": 1, "map": mapping},
+        "bounds": {"version": 1, "acceptsHWFocus": focus, "showWhenDataModelInvalid": "Show",
+                   "whenVisible": "Always", "boundsType": "Absolute", "bounds": bounds},
+    })
+
+
+def view_entries(index):
+    """The DTTRACK_TEST_VIEW spike: the filter film strip and a native AD envelope, under the knobs."""
+    strip = {"version": 2, "imageType": "FilmStrip", "colour": "0", "image": "view_filter.png",
+             "numFrames": 128, "handleName": "Data"}
+    env = {
+        "version": 1, "envelopeType": "AD", "envelopeStyle": "WithHeader", "envelopeName": "AMP",
+        "backgroundColour": "ff141415", "scaleColour": "ff2c2c2e", "lineColour": "ffd31145",
+        "fillColour": "38d31145", "highlightColour": "ffffffff", "lineWidth": 3, "handleWidth": 15,
+        "handleHeight": 10, "handleShape": "Circle", "handleLineWidth": 2, "handleLineColour": "ffffffff",
+        "handleFillColour": "ff1e1d1e", "handleTextColour": "ffffffff", "handleLineWidthOnPressed": 2,
+        "handleLineColourOnPressed": "ffffffff", "handleFillColourOnPressed": "ffd31145",
+        "handleTextColourOnPressed": "ffffffff", "handleArrowLineColourOnPressed": "ffffffff",
+        "handleArrowFillColourOnPressed": "ffd31145",
+        "attackHandle": "Parameter %d" % index["Attack"], "decayHandle": "Parameter %d" % index["Decay"],
+        "decayFromEndHandle": "Invalid", "attackShapeHandle": "Invalid", "decayShapeHandle": "Invalid",
+        "forceHideShapeHandles": True, "forceCurveShape": 0.5, "curveType": "Exponential",
+    }
+    return [
+        entry("FilterView", "Image", strip, [{"key": "Data", "value": "Parameter %d" % index["View"]}],
+              "23 220 400 120"),
+        entry("AmpEnvelope", "Envelope", env, [], "463 200 400 160"),
+    ]
+
+
+def insert_into_tab(text, tab, entries):
+    at = text.find('"tabName": "%s"' % tab)
+    if at < 0:
+        sys.exit("no %s tab in the generated TUI.json" % tab)
+    key = '"componentsData": ['
+    at = text.find(key, at)
+    if at < 0:
+        sys.exit("no componentsData on %s" % tab)
+    at += len(key)
+    return text[:at] + "".join(e + "," for e in entries) + text[at:]
+
+
 def main():
     into_build = "--into-build" in sys.argv[1:]
     params_json = os.path.join(PLUGIN, "build", "params.json")
@@ -87,6 +133,11 @@ def main():
         if not into_build:
             sys.exit("params.json is from the DTTRACK_TEST_INVERT build: use --into-build (skins/ is for the normal build)")
         ui["pages"][0]["controls"].append({"param": "Invert", "widget": "switch"})
+    if "View" in index:   # the view spike: a VIEW page with the pictures' knobs
+        if not into_build:
+            sys.exit("params.json is from the DTTRACK_TEST_VIEW build: use --into-build")
+        ui["pages"].append({"name": "VIEW", "controls": [
+            {"param": n, "widget": "knob"} for n in ("Freq", "Reso", "Attack", "Decay")]})
     out = tempfile.mkdtemp(prefix="dttrack-skin-")
     ui_path = os.path.join(out, "ui.json")
     json.dump(ui, open(ui_path, "w"))
@@ -97,16 +148,10 @@ def main():
 
     tui_path = os.path.join(tui_path_dir, "TUI.json")
     text = open(tui_path).read()
-    at = text.find('"tabName": "MAIN"')
-    if at < 0:
-        sys.exit("no MAIN tab in the generated TUI.json")
-    key = '"componentsData": ['
-    at = text.find(key, at)
-    if at < 0:
-        sys.exit("no componentsData on MAIN")
-    at += len(key)
-    insert = "".join(label(index[n], n, b, c, h) + "," for n, b, c, h in LINES)
-    text = text[:at] + insert + text[at:]
+    text = insert_into_tab(text, "MAIN", [label(index[n], n, b, c, h) for n, b, c, h in LINES])
+    if "View" in index:
+        text = insert_into_tab(text, "VIEW", view_entries(index))
+        subprocess.check_call([sys.executable, os.path.join(ROOT, "tools", "make_views.py"), tui_path_dir])
     cols = 0
     for c, r in zip(COLUMN_BOUNDS, ROW_BOUNDS):
         cols += text.count('"%s"' % c)

@@ -47,6 +47,9 @@ enum ParamIndex
     kStatus = kAfterCc,   // display only: the connection, as text (statusText)
     kSample,              // display only: the track's sample name
     kRead,                // MAIN's Read button: every change reads the sample names again
+#ifdef DTTRACK_TEST_VIEW
+    kView,                // spike builds only (--define DTTRACK_TEST_VIEW=1): the filter film strip's frame
+#endif
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -97,6 +100,9 @@ public:
         mpc::Param read = mpc::boolParam("read", "Read", false);
         read.automatable = false;
         addParam(read);
+#ifdef DTTRACK_TEST_VIEW
+        addParam(displayParam("d_view", "View", 127));
+#endif
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
@@ -137,6 +143,9 @@ public:
         sender_.rebaseline(v);
         for (bool& p : notifyPending_) p = false;
         shownStatus_ = shownSample_ = -1;   // tell the MPC both lines again ...
+#ifdef DTTRACK_TEST_VIEW
+        shownView_ = -1;
+#endif
         displayHold_ = kLoadHoldFrames;     // ... and once more after the MPC's load hold
     }
 
@@ -150,6 +159,13 @@ public:
             out = statusText(statusCode(mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1)));
             return true;
         }
+#ifdef DTTRACK_TEST_VIEW
+        if (index == kView)   // a picture's frame: no text (and none that a saved state could make stale)
+        {
+            out = " ";
+            return true;
+        }
+#endif
         if (index == kSample)
         {
             out = sampleText(mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1));
@@ -261,6 +277,17 @@ public:
             shownSample_ = sampleKey;
             ++told;
         }
+#ifdef DTTRACK_TEST_VIEW
+        // The filter picture: 32 Freq steps x 4 Reso steps (tools/make_views.py draws the frames).
+        const int view = mpc::clamp(v[kFreqDef] / 4, 0, 31) * 4 + mpc::clamp(v[kResoDef] / 32, 0, 3);
+        if (view != shownView_ && told < kMaxNotifications)
+        {
+            set(kView, (float) view);
+            notifyHostParameterChanged(kView);
+            shownView_ = view;
+            ++told;
+        }
+#endif
 
         float* outs[2] = {outL, outR};
         float targetGain = dbToGain(get(kVolume));
@@ -354,6 +381,10 @@ private:
     int displayHold_ = 0;
     int lastSource_ = -1;
     int lastRead_ = -1;
+#ifdef DTTRACK_TEST_VIEW
+    int shownView_ = -1;
+    static constexpr int kFreqDef = 1, kResoDef = 2;   // f_freq, f_reso in cc::kDefs
+#endif
     dtb::StreamReader reader_;
     float gain_ = 1.0f;
 };
