@@ -6,6 +6,7 @@
 // Built by run.sh with src/DTTrack.cpp and src/bridge.cpp (its desktop stub: silence).
 #include "midi.h"
 #include "cc_params.h"
+#include "views.h"
 #include "mpc_vst2_abi.h"
 
 #include <cstdio>
@@ -59,6 +60,8 @@ constexpr int kFirstCc = 4;   // Volume, Source, Extra, Transpose, then cc_param
 constexpr int kLegacyCc = 25;   // controls right after Transpose; the rest (LFO3) after Read
 constexpr int kStatusIdx = kFirstCc + kLegacyCc;   // 29
 constexpr int kFirstLfo3 = kStatusIdx + 3;          // after Status, Sample, Read: 32
+constexpr int kFirstFrame = kFirstLfo3 + 4;          // SrcView, FltView, FEnvView, Lfo1View..Lfo3View: 36..41
+constexpr int kFrameCounts[6] = {256, 128, 144, 189, 189, 189};
 
 struct Plug
 {
@@ -170,6 +173,58 @@ int main()
         check(std::fabs(b.e->getParameter(b.e, 33) - 0.5f) < 0.001f && b.e->getParameter(b.e, 34) == 0.0f,
               "old_state_loads: LFO3 at defaults");
         check(b.sent().empty(), "old_state_loads: nothing sent");
+    }
+    {
+        // The pictures' hidden frame parameters.
+        const char* names[6] = {"SrcView", "FltView", "FEnvView", "Lfo1View", "Lfo2View", "Lfo3View"};
+        Plug p;
+        bool named = true, blank = true;
+        for (int i = 0; i < 6; ++i)
+        {
+            named &= paramName(p.e, kFirstFrame + i) == names[i];
+            char text[64] = "x";
+            p.e->dispatcher(p.e, effGetParamDisplay, kFirstFrame + i, 0, text, 0);
+            blank &= std::string(text) == " ";
+            named &= p.e->dispatcher(p.e, effCanBeAutomated, kFirstFrame + i, 0, nullptr, 0) == 0;
+        }
+        check(named, "frame params: SrcView..Lfo3View at 36..41, not automatable");
+        check(blank, "frame_text_blank: frame params show no text");
+        const auto frame = [&](int i) { return (int) std::lround(p.e->getParameter(p.e, kFirstFrame + i) * (kFrameCounts[i] - 1)); };
+        p.process(400);
+        p.sent();
+        std::memset(g_automate, 0, sizeof g_automate);
+        p.setPlain(freq, 10, 127);
+        p.process(2);
+        check(g_automate[kFirstFrame + 1] == 1 && frame(1) == dtb::views::filterCurveFrame(10, 0),
+              "freq_moves_picture: Freq tells the filter curve frame once");
+        std::memset(g_automate, 0, sizeof g_automate);
+        p.setPlain(ccIndex("a_pan"), 20, 127);
+        p.process(2);
+        check(g_automate[kFirstFrame + 1] == 0, "freq_moves_picture: an unrelated control leaves it alone");
+        p.process(20);   // past the 50 ms echo guard of the Freq just sent
+        p.port->in.push(dtb::midi::InCC{74, 100});
+        p.process(2);
+        check(frame(1) == dtb::views::filterCurveFrame(100, 0), "inbound_cc_moves_picture: the Digitakt's encoder moves it");
+
+        // Many changes in one block: frames still told, once each, in later blocks.
+        std::memset(g_automate, 0, sizeof g_automate);
+        const uint8_t ccs[] = {74, 75, 77, 71, 79, 81, 90, 89, 16, 20, 21, 23, 84, 85, 12, 57,
+                               102, 109, 106, 112, 119, 116, 78, 86, 29};
+        for (uint8_t c : ccs) p.port->in.push(dtb::midi::InCC{c, 3});
+        p.process(4);
+        bool once = true;
+        for (int i = 0; i < 6; ++i) once &= g_automate[kFirstFrame + i] == 1;
+        check(once, "frames_told_after_budget: every changed frame told exactly once");
+        p.sent();
+
+        // Source = Main: no channel, pictures still follow, nothing is sent.
+        p.setPlain(1, 0, 20);
+        p.process(400);
+        p.sent();
+        p.setPlain(freq, 120, 127);
+        p.process(2);
+        check(frame(1) == dtb::views::filterCurveFrame(120, 0) && p.sent().empty(),
+              "pictures_follow_without_channel: Main moves the picture, sends nothing");
     }
     {
         Plug p;

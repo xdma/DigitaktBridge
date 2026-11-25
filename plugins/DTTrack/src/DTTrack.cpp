@@ -30,6 +30,7 @@
 #include "midi.h"
 #include "notes.h"
 #include "cc_params.h"
+#include "views.h"
 
 #include <cmath>
 #include <cstdio>
@@ -48,9 +49,8 @@ enum ParamIndex
     kRead,                // MAIN's Read button: every change reads the sample names again
     kFirstLfo3,           // the controls after cc::kLegacyCount (LFO3), in table order
     kAfterControls = kFirstLfo3 + dtb::cc::kCount - dtb::cc::kLegacyCount,
-#ifdef DTTRACK_TEST_VIEW
-    kView,                // spike builds only (--define DTTRACK_TEST_VIEW=1): the filter film strip's frame
-#endif
+    kFirstFrame = kAfterControls,   // hidden: the pictures' frames (views.h), SrcView..Lfo3View
+    kAfterFrames = kFirstFrame + dtb::views::kFrameParams,
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -102,9 +102,15 @@ public:
         read.automatable = false;
         addParam(read);
         for (int i = dtb::cc::kLegacyCount; i < dtb::cc::kCount; ++i) addParam(ccParam(dtb::cc::kDefs[i]));
-#ifdef DTTRACK_TEST_VIEW
-        addParam(displayParam("d_view", "View", 127));
-#endif
+        {
+            using namespace dtb::views;
+            const char* ids[kFrameParams] = {"d_src", "d_fcurve", "d_fenv", "d_lfo1", "d_lfo2", "d_lfo3"};
+            const char* names[kFrameParams] = {"SrcView", "FltView", "FEnvView", "Lfo1View", "Lfo2View", "Lfo3View"};
+            const int lfo = kLfoWaves * kLfoDepthLevels * kLfoSpeedSteps;
+            const int counts[kFrameParams] = {kSrcStartSteps * kSrcLengthSteps, kFltrFreqSteps * kFltrResoSteps,
+                                              kFenvDepthLevels * kFenvDecaySteps, lfo, lfo, lfo};
+            for (int i = 0; i < kFrameParams; ++i) addParam(displayParam(ids[i], names[i], counts[i] - 1));
+        }
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
@@ -145,9 +151,7 @@ public:
         sender_.rebaseline(v);
         for (bool& p : notifyPending_) p = false;
         shownStatus_ = shownSample_ = -1;   // tell the MPC both lines again ...
-#ifdef DTTRACK_TEST_VIEW
-        shownView_ = -1;
-#endif
+        for (int& f : shownFrame_) f = -1;
         displayHold_ = kLoadHoldFrames;     // ... and once more after the MPC's load hold
     }
 
@@ -161,13 +165,11 @@ public:
             out = statusText(statusCode(mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1)));
             return true;
         }
-#ifdef DTTRACK_TEST_VIEW
-        if (index == kView)   // a picture's frame: no text (and none that a saved state could make stale)
+        if (index >= kFirstFrame && index < kAfterFrames)   // a picture's frame: no text (none a saved state could make stale)
         {
             out = " ";
             return true;
         }
-#endif
         if (index == kSample)
         {
             out = sampleText(mpc::clamp(getInt(kSource), 0, dtb::kNumSources - 1));
@@ -261,7 +263,11 @@ public:
             lastRead_ = read;
             dtb::midi::requestSamples();
         }
-        if (displayHold_ > 0 && (displayHold_ -= n) <= 0) shownStatus_ = shownSample_ = -1;
+        if (displayHold_ > 0 && (displayHold_ -= n) <= 0)
+        {
+            shownStatus_ = shownSample_ = -1;
+            for (int& f : shownFrame_) f = -1;
+        }
         const int status = statusCode(source);
         uint32_t serial = 0;
         if (channel >= 0) dtb::midi::sampleName(channel, nullptr, 0, &serial);
@@ -280,17 +286,18 @@ public:
             shownSample_ = sampleKey;
             ++told;
         }
-#ifdef DTTRACK_TEST_VIEW
-        // The filter picture: 32 Freq steps x 4 Reso steps (tools/make_views.py draws the frames).
-        const int view = mpc::clamp(v[kFreqDef] / 4, 0, 31) * 4 + mpc::clamp(v[kResoDef] / 32, 0, 3);
-        if (view != shownView_ && told < kMaxNotifications)
-        {
-            set(kView, (float) view);
-            notifyHostParameterChanged(kView);
-            shownView_ = view;
-            ++told;
-        }
-#endif
+        // The pictures: a frame the MPC was not told yet is told now, or in a later block
+        // when this one's notifications are used up.
+        const dtb::views::Frames fr = dtb::views::compute(v);
+        const int frames[dtb::views::kFrameParams] = {fr.src, fr.fltrCurve, fr.fltrEnv, fr.lfo[0], fr.lfo[1], fr.lfo[2]};
+        for (int i = 0; i < dtb::views::kFrameParams && told < kMaxNotifications; ++i)
+            if (frames[i] != shownFrame_[i])
+            {
+                set(kFirstFrame + i, (float) frames[i]);
+                notifyHostParameterChanged(kFirstFrame + i);
+                shownFrame_[i] = frames[i];
+                ++told;
+            }
 
         float* outs[2] = {outL, outR};
         float targetGain = dbToGain(get(kVolume));
@@ -396,10 +403,7 @@ private:
     int displayHold_ = 0;
     int lastSource_ = -1;
     int lastRead_ = -1;
-#ifdef DTTRACK_TEST_VIEW
-    int shownView_ = -1;
-    static constexpr int kFreqDef = 1, kResoDef = 2;   // f_freq, f_reso in cc::kDefs
-#endif
+    int shownFrame_[dtb::views::kFrameParams] = {-1, -1, -1, -1, -1, -1};   // what the MPC was last told
     dtb::StreamReader reader_;
     float gain_ = 1.0f;
 };
