@@ -287,3 +287,21 @@ Freq, Reso, Attack, Decay in the bottom row; pictures above them. Answers for th
   Attack and Decay normally.
 - **Memory**: MPC RSS 392.7 MB with no DT Track, 393.4 MB with one (VIEW open), 393.4 MB with four (every tab
   of each visited). Pictures cost nothing per instance; they appear to be loaded once.
+
+## Step 10: section pages with pictures on the MPC (2026-11-25)
+
+Normal build of `feat/dttrack-views`: pages MAIN, SRC, FLTR, AMP, FX, LFO1, LFO2, LFO3; LFO3 added.
+
+- All 8 tabs show and are reachable (tabs 7 and 8 too); on every section page the four Q-Links turn that
+  page's knobs and the picture follows them.
+- LFO3's Speed, Depth, Destination and Wave change LFO 3 on the DT2's screen: the CCs (78/62, 86/63, 28, 29)
+  are right.
+- Frame choice: LFO Depth exactly 0 draws a flat line, one click either way a small wave; every Wave at full
+  depth has its shape; Freq and Reso at maximum put the resonance hump at the right edge.
+- Recording while turning Freq and Reso on FLTR records only Freq and Reso; no hidden frame parameter.
+- Save and reload: the Digitakt's sound does not change (nothing sent), the pictures show the project's values.
+- CPU: the MPC app stayed flat (~37 % of one core in that state) whether knobs were turned or not.
+- **Memory: the pictures live in shared memory, not in the MPC process** (VmRSS barely moves). They are decoded
+  once for all instances: with the first version (211 MB of strips, about 3 bytes a pixel) `Shmem` grew by
+  214 MB with one instance and by 0 more with four. Dima chose smaller pictures: now 119 MB of strips,
+  `Shmem` +124 MB, `MemAvailable` −107 MB. `tools/test_make_views.py` keeps the total under 125 MB.
