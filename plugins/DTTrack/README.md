@@ -93,7 +93,7 @@ Details and measurements: `../../docs/feasibility.md`.
 
 - Build: `python3 deps/mpc-plugin-sdk/tools/build.py plugins/DTTrack`, then `tools/check_undefined.sh`.
 - Mac tests: `plugins/DTTrack/tests/run.sh`.
-- Skin: `python3 tools/make_skin.py` after changing `ui.json` or the parameters.
+- Skin: `python3 tools/make_skin.py` (macOS) after changing the parameters or the art (`tools/dt_art.py`); then `python3 tools/test_skin.py` and `python3 tools/test_art.py`.
 
 ## Licence
 

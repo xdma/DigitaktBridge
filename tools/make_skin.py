@@ -1,179 +1,146 @@
 #!/usr/bin/env python3
-"""make_skin.py - DT Track's Plugin Skins: the SDK's gen_ui.py output from ui.json, plus two
-plain text lines on the MAIN page (connection status and the track's sample name), the pictures above
-each section page's knobs (film strips from tools/make_views.py, the native AD envelope on AMP), which
-the simple ui.json layout cannot express, and Q-Link banks along the rows instead of the columns. Writes plugins/DTTrack/skins/, which build.py then copies
-as is (it skips gen_ui.py when skins/ exists).
+"""make_skin.py - writes DT Track's Plugin Skins (TUI.json, Q-Links.json and the pictures) into
+plugins/DTTrack/skins/, which build.py copies as is.
 
-Usage (from the repository root, after one build so build/params.json exists):
+The skin is written directly (no gen_ui): eight tabs, each a 1280 x 628 background with the title baked in
+(tools/dt_art.py), the bottom row of four knob slots (the Q-Link bank), and on MAIN the 21 source pads plus
+MUTE and READ and the two text lines. What the Live III does and does not do, measured on 2026-11-25
+(docs/feasibility.md step 11): images are drawn at their native size; Labels of type "Text" are not drawn
+(every fixed text is baked into the pictures); a Label over a Button swallows the touch (pads are plain
+Buttons with their caption in the picture); a RotatingImage knob over a ring film strip bound to the same
+parameter works (the knob: dt_art's cap turning inside the page's ring of dots).
+
+Usage (from the repository root, after one build so build/params.json exists; macOS, for the text):
     python3 tools/make_skin.py
+Re-run it whenever the parameters or the art change, then build again.
 
-Re-run it whenever ui.json or the parameter list changes, then build again.
-
-For the null-test build (build.py --define DTTRACK_TEST_INVERT=1), which has an extra Invert
-parameter, put an Invert switch on MAIN straight into that build's output, leaving skins/ alone:
+For the null-test build (build.py --define DTTRACK_TEST_INVERT=1), which has an extra Invert parameter,
+add an INVERT pad on MAIN straight into that build's output, leaving skins/ alone:
     python3 tools/make_skin.py --into-build
 
-TUI.json is patched as text: it carries duplicate "version" keys that Python's json module
-would drop on a round trip.
+The three overlay definitions (knob overlay, knob overlay bipolar, menu overlay) are copied as text from
+tools/skin_overlays.json.txt: they carry duplicate "version" keys that Python's json module would drop.
 """
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PLUGIN = os.path.join(ROOT, "plugins", "DTTrack")
-GEN_UI = os.path.join(ROOT, "deps", "mpc-plugin-sdk", "tools", "gen_ui.py")
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-import make_views  # noqa: E402  (the picture strips; their sizes place the Image components)
+import dt_art  # noqa: E402
+from raster import Canvas, text_masks, write_png, write_strip  # noqa: E402
 
-# Q-Link banks run along the rows (gen_ui always makes columns): on a section page the knobs are the
-# bottom row, and the MPC opens the bank that has controls (feasibility.md step 9); on MAIN the rows are
-# Source..Transpose and Mute/Read. The focus rectangles follow: one per row of the 4 x 4 grid.
-BANK_DIRECTION = "RowTopDown"
-ROW_BOUNDS = ["8 30 1264 137", "8 181 1264 137", "8 331 1264 137", "8 482 1264 137"]
-COLUMN_BOUNDS = ["38 0 248 624", "358 0 248 624", "678 0 248 624", "998 0 248 624"]
+PLUGIN = os.path.join(ROOT, "plugins", "DTTrack")
+OVERLAYS = os.path.join(ROOT, "tools", "skin_overlays.json.txt")
 
-# The display parameters' names (DTTrack.cpp) and where their lines go on MAIN (x y w h).
-LINES = [
-    ("Status", "23 360 1238 60", "ffffffff", 30.0),
-    ("Sample", "23 430 1238 60", "ff9a9a9c", 28.0),
-]
+KNOBS = {
+    "MAIN": ["Volume", "Extra", "Transpose", "MIDI"],
+    "SRC": ["Tune", "Start", "Length", "Level"],
+    "FLTR": ["Freq", "Reso", "Env Depth", "F.Decay"],
+    "AMP": ["Attack", "Decay", "Pan", "Amp Vol"],
+    "FX": ["Delay", "Reverb", "Chorus", "Drive"],
+    "LFO1": ["LFO1 Spd", "LFO1 Dep", "LFO1 Dst", "LFO1 Wav"],
+    "LFO2": ["LFO2 Spd", "LFO2 Dep", "LFO2 Dst", "LFO2 Wav"],
+    "LFO3": ["LFO3 Spd", "LFO3 Dep", "LFO3 Dst", "LFO3 Wav"],
+}
+BIPOLAR = {"Transpose", "Tune", "Env Depth", "Pan"} | {"LFO%d %s" % (n, k) for n in (1, 2, 3) for k in ("Spd", "Dep")}
 
-
-def label(index, name, bounds, colour, height):
-    style = {
-        "version": 1,
-        "font": {"version": 1, "name": "Titillium Web", "style": "Regular", "height": height},
-        "colour": colour,
-        "justification": "left verticallyCentred",
-        "case": "Original",
-    }
-    entry = {
-        "version": 2,   # a component entry is version 2 (with 1 the MPC shows an empty grey screen)
-        "componentData": {
-            "version": 1,
-            "name": name,
-            "type": "Label",
-            "data": {"version": 1, "textStyle": style, "type": "Value", "handleName": "Data"},
-        },
-        "handle remapping": {"version": 1, "map": [{"key": "Data", "value": "Parameter %d" % index}]},
-        "bounds": {
-            "version": 1,
-            "acceptsHWFocus": "No",
-            "showWhenDataModelInvalid": "Hide",
-            "whenVisible": "Always",
-            "boundsType": "Absolute",
-            "bounds": bounds,
-        },
-    }
-    return json.dumps(entry)
+SLOT_W, SLOT_H, SLOT_Y = 278, 158, 462
+KNOB_X_MAIN = [1, 281, 561, 841]          # left of MAIN's decoration column
+KNOB_X_PAGE = [23, 343, 663, 983]
+QLINK_BOUNDS = ["8 30 1264 137", "8 181 1264 137", "8 331 1264 137", "8 458 1264 166"]
+PAD_X, PAD_Y, PAD_W, PAD_H, GAP = 44, 136, 112, 60, 12
+BUS_Y, BUS_W = 288, 186
+SWITCH_X, SWITCH_W = 1048, 120
+BUSES = [("MAIN", 0), ("DELAY", 17), ("REVERB", 18), ("CHORUS", 19), ("INPUT", 20)]
+SWITCH_GREY = "#9a9a9c"
 
 
-def entry(name, ctype, data, mapping, bounds, focus="No"):
-    return json.dumps({
-        "version": 2,
-        "componentData": {"version": 1, "name": name, "type": ctype, "data": data},
-        "handle remapping": {"version": 1, "map": mapping},
-        "bounds": {"version": 1, "acceptsHWFocus": focus, "showWhenDataModelInvalid": "Show",
-                   "whenVisible": "Always", "boundsType": "Absolute", "bounds": bounds},
-    })
+def argb(hexcol, alpha="ff"):
+    return alpha + hexcol.lstrip("#").lower()
 
 
-def text_label(name, text, bounds, height=24.0, colour="ff9a9a9c"):
-    style = {"version": 1, "font": {"version": 1, "name": "Titillium Web", "style": "Regular", "height": height},
-             "colour": colour, "justification": "left verticallyCentred", "case": "Upper Case"}
-    return entry(name, "Label", {"version": 1, "textStyle": style, "type": "Text", "handleName": "Data", "text": text},
-                 [], bounds)
+def bounds(b, focus="No", show="Show", when="Always"):
+    return {"version": 1, "acceptsHWFocus": focus, "showWhenDataModelInvalid": show, "whenVisible": when,
+            "boundsType": "Absolute", "bounds": b}
 
 
-def value_label(name, param, bounds, height=30.0):
-    style = {"version": 1, "font": {"version": 1, "name": "Titillium Web", "style": "Regular", "height": height},
-             "colour": "ffffffff", "justification": "left verticallyCentred", "case": "Original"}
-    return entry(name, "Label", {"version": 1, "textStyle": style, "type": "Value", "handleName": "Data"},
-                 [{"key": "Data", "value": "Parameter %d" % param}], bounds)
+def entry(name, ctype, data, mapping, b, focus="No", show="Show", when="Always"):
+    return {"version": 2, "componentData": {"version": 1, "name": name, "type": ctype, "data": data},
+            "handle remapping": {"version": 1, "map": mapping}, "bounds": bounds(b, focus, show, when)}
 
 
-def strip(name, image, param, x, y):
-    """A film strip (tools/make_views.py) at its native size, its frame picked by parameter `param`."""
-    w, fh, n = make_views.STRIPS[image]
-    data = {"version": 2, "imageType": "FilmStrip", "colour": "0", "image": image, "numFrames": n, "handleName": "Data"}
-    return entry(name, "Image", data, [{"key": "Data", "value": "Parameter %d" % param}], "%d %d %d %d" % (x, y, w, fh))
+def pmap(i):
+    return [{"key": "Data", "value": "Parameter %d" % i}]
 
 
-def amp_envelope(index, bounds):
-    env = {
-        "version": 1, "envelopeType": "AD", "envelopeStyle": "WithHeader", "envelopeName": "AMP",
-        "backgroundColour": "ff141415", "scaleColour": "ff2c2c2e", "lineColour": "ffd31145",
-        "fillColour": "38d31145", "highlightColour": "ffffffff", "lineWidth": 3, "handleWidth": 15,
-        "handleHeight": 10, "handleShape": "Circle", "handleLineWidth": 2, "handleLineColour": "ffffffff",
-        "handleFillColour": "ff1e1d1e", "handleTextColour": "ffffffff", "handleLineWidthOnPressed": 2,
-        "handleLineColourOnPressed": "ffffffff", "handleFillColourOnPressed": "ffd31145",
-        "handleTextColourOnPressed": "ffffffff", "handleArrowLineColourOnPressed": "ffffffff",
-        "handleArrowFillColourOnPressed": "ffd31145",
-        "attackHandle": "Parameter %d" % index["Attack"], "decayHandle": "Parameter %d" % index["Decay"],
-        "decayFromEndHandle": "Invalid", "attackShapeHandle": "Invalid", "decayShapeHandle": "Invalid",
-        "forceHideShapeHandles": True, "forceCurveShape": 0.5, "curveType": "Exponential",
-    }
-    return entry("AmpEnvelope", "Envelope", env, [], bounds)
+def style(height, colour, weight="Regular", just="left verticallyCentred", case="Original"):
+    return {"version": 1, "font": {"version": 1, "name": "Titillium Web", "style": weight, "height": height},
+            "colour": colour, "justification": just, "case": case}
 
 
-def views(index):
-    """The pictures above each section page's knobs (the view area is x 23-1261, y 20-480)."""
-    i = index
-    v = {
-        "SRC": [
-            text_label("SrcTitle", "Sample", "40 20 400 40"),
-            strip("SrcWave", "view_src_wave.png", i["Level"], 40, 70),
-            strip("SrcWindow", "view_src_window.png", i["SrcView"], 40, 330),
-            text_label("TuneTitle", "Tune", "40 400 120 50"),
-            value_label("TuneValue", i["Tune"], "160 400 300 50"),
-        ],
-        "FLTR": [
-            text_label("FltTitle", "Filter", "80 110 400 40"),
-            strip("FltCurve", "view_fltr_curve.png", i["FltView"], 80, 160),
-            text_label("FEnvTitle", "Filter env", "800 110 400 40"),
-            strip("FltEnv", "view_fltr_env.png", i["FEnvView"], 800, 165),
-        ],
-        "AMP": [
-            amp_envelope(i, "40 40 760 420"),
-            text_label("PanTitle", "Pan", "840 100 400 40"),
-            strip("AmpPan", "view_amp_pan.png", i["Pan"], 840, 150),
-            text_label("VolTitle", "Volume", "840 260 400 40"),
-            strip("AmpVol", "view_amp_vol.png", i["Amp Vol"], 840, 310),
-        ],
-        "FX": [
-            strip("FxDelay", "view_fx_bar.png", i["Delay"], 60, 80),
-            strip("FxReverb", "view_fx_bar.png", i["Reverb"], 230, 80),
-            strip("FxChorus", "view_fx_bar.png", i["Chorus"], 400, 80),
-            text_label("DlyTitle", "Delay", "60 350 150 40"),
-            text_label("RevTitle", "Reverb", "230 350 150 40"),
-            text_label("ChoTitle", "Chorus", "400 350 150 40"),
-            text_label("DrvTitle", "Drive", "820 30 400 40"),
-            strip("FxDrive", "view_fx_drive.png", i["Drive"], 820, 80),
-        ],
-    }
-    for n in (1, 2, 3):
-        v["LFO%d" % n] = [
-            text_label("Lfo%dTitle" % n, "LFO %d" % n, "190 120 400 50"),
-            strip("Lfo%dWave" % n, "view_lfo.png", i["Lfo%dView" % n], 190, 190),
-        ]
-    return v
+def value_label(name, param, b, height, colour):
+    return entry(name, "Label", {"version": 1, "textStyle": style(height, colour), "type": "Value", "handleName": "Data"},
+                 pmap(param), b, show="Hide")
 
 
-def insert_into_tab(text, tab, entries):
-    at = text.find('"tabName": "%s"' % tab)
-    if at < 0:
-        sys.exit("no %s tab in the generated TUI.json" % tab)
-    key = '"componentsData": ['
-    at = text.find(key, at)
-    if at < 0:
-        sys.exit("no componentsData on %s" % tab)
-    at += len(key)
-    return text[:at] + "".join(e + "," for e in entries) + text[at:]
+def image(name, img, b):
+    return entry(name, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": img}, [], b)
+
+
+def button(name, param, on, off, b):
+    return entry(name, "Button", {"version": 2, "onImage": on, "offImage": off, "buttonId": 1, "numButtonsInGroup": 1,
+                                  "handleName": "Data", "gestureBehaviour": "Instant"}, pmap(param), b, show="Hide")
+
+
+def knob_def(key, ring, frames, accent, overlay):
+    """A knob slot (SLOT_W x SLOT_H): the ring strip with the turning cap over it, name and value under it."""
+    kx = (SLOT_W - dt_art.KNOB) // 2
+    kb = "%d 4 %d %d" % (kx, dt_art.KNOB, dt_art.KNOB)
+    comps = [
+        entry("focus", "Focus", {"version": 1, "backgroundColour": "19ffffff", "outlineColour": argb(accent),
+                                 "backgroundInset": 4.0, "outlineThickness": 1.0}, [], "0 0 %d %d" % (SLOT_W, SLOT_H),
+              when="WhenFocussed"),
+        entry("ring", "Image", {"version": 2, "imageType": "FilmStrip", "colour": "0", "image": ring,
+                                "numFrames": frames, "handleName": "Data"}, [], kb),
+        entry("knob", "Knob", {"version": 4, "knobType": "RotatingImage", "foregroundImage": "cap.png",
+                               "backgroundImage": "cap_bg.png", "imageScale": 1.0, "dragOrientation": "Vertical",
+                               "handleName": "Data"}, [], kb),
+        entry("name", "Label", {"version": 1, "textStyle": style(20.0, "ff9a9a9c", "SemiBold",
+                                                                 "horizontallyCentred verticallyCentred", "Upper Case"),
+                                "type": "Name", "handleName": "Data"}, [], "0 102 %d 24" % SLOT_W),
+        entry("value", "Label", {"version": 1, "textStyle": style(25.0, "ffffffff", "Regular",
+                                                                  "horizontallyCentred verticallyCentred"),
+                                 "type": "Value", "handleName": "Data"}, [], "0 126 %d 30" % SLOT_W),
+    ]
+    actions = [{"version": 1, "onAction": "Mouse Down", "handler": "Q-Link", "handleName": "Data", "additionalData": ""},
+               {"version": 1, "onAction": "Double Click", "handler": "Show Overlay", "handleName": "Data", "additionalData": overlay},
+               {"version": 1, "onAction": "Enter Pressed", "handler": "Show Overlay", "handleName": "Data", "additionalData": overlay}]
+    clear = {"version": 1, "colour": "00000000", "image": ""}
+    return {"key": key, "value": {"version": 2, "actions": actions,
+                                  "backgroundData": {"version": 1, "focussed": clear, "unfocussed": clear},
+                                  "ignoreMousePresses": False, "disableCoarseDataWheel": False, "componentsData": comps}}
+
+
+def slot_entry(name, ctype, param, x):
+    return {"version": 2, "componentData": {"version": 1, "name": name, "type": ctype, "data": {"version": 1, "handleName": "Data"}},
+            "handle remapping": {"version": 1, "map": pmap(param)},
+            "bounds": bounds("%d %d %d %d" % (x, SLOT_Y, SLOT_W, SLOT_H), "Yes", "Hide")}
+
+
+def tab(name, n, comps):
+    solid = {"version": 1, "colour": argb(dt_art.BG), "image": ""}
+    return {"version": 1, "tabName": name, "fnKeyIndex": n, "fnKeySubIndex": 0,
+            "componentDefinition": {"version": 2, "actions": [],
+                                    "backgroundData": {"version": 1, "focussed": solid, "unfocussed": solid},
+                                    "ignoreMousePresses": False, "disableCoarseDataWheel": False, "componentsData": comps},
+            "qlinkBoundsData": QLINK_BOUNDS}
+
+
+def colour_name(hexcol):
+    return hexcol.lstrip("#").lower()
 
 
 def main():
@@ -183,43 +150,103 @@ def main():
         sys.exit("build/params.json missing: build the plugin once first")
     params = json.load(open(params_json))
     plist = params["params"] if isinstance(params, dict) and "params" in params else params
-    index = {p["name"]: i for i, p in enumerate(plist)}
-    for name, *_ in LINES:
-        if name not in index:
-            sys.exit("no parameter named %r in params.json" % name)
+    names = [p["name"] for p in plist]
+    index = {n: i for i, n in enumerate(names)}
+    if len(index) != len(names):
+        sys.exit("parameter names are not unique")
+    needed = [n for page in KNOBS.values() for n in page] + ["Status", "Sample", "Mute", "Read", "Src Main", "Src Input", "MIDI"]
+    missing = [n for n in needed if n not in index]
+    if missing:
+        sys.exit("no parameter named %s in params.json" % missing)
+    if "Invert" in index and not into_build:
+        sys.exit("params.json is from the DTTRACK_TEST_INVERT build: use --into-build (skins/ is for the normal build)")
+    choice = {i for i, p in enumerate(plist) if p.get("kind") == "choice"}
 
-    ui = json.load(open(os.path.join(PLUGIN, "ui.json")))
-    if "Invert" in index:   # the test build: an Invert switch on MAIN
-        if not into_build:
-            sys.exit("params.json is from the DTTRACK_TEST_INVERT build: use --into-build (skins/ is for the normal build)")
-        ui["pages"][0]["controls"].append({"param": "Invert", "widget": "switch"})
     out = tempfile.mkdtemp(prefix="dttrack-skin-")
-    ui_path = os.path.join(out, "ui.json")
-    json.dump(ui, open(ui_path, "w"))
-    gen_out = os.path.join(out, "skins")
-    subprocess.check_call([sys.executable, GEN_UI, "--params", params_json, "--ui", ui_path,
-                           "--out", gen_out, "--kit-cache", os.path.join(PLUGIN, "build")])
-    tui_path_dir = gen_out
+    specs = dt_art.text_specs() + ([dt_art.caption_spec("INVERT")] if into_build else [])
+    masks = text_masks(specs)
 
-    tui_path = os.path.join(tui_path_dir, "TUI.json")
-    text = open(tui_path).read()
-    text = insert_into_tab(text, "MAIN", [label(index[n], n, b, c, h) for n, b, c, h in LINES])
-    for tab, entries in views(index).items():
-        text = insert_into_tab(text, tab, entries)
-    make_views.generate(tui_path_dir)
-    cols = 0
-    for c, r in zip(COLUMN_BOUNDS, ROW_BOUNDS):
-        cols += text.count('"%s"' % c)
-        text = text.replace('"%s"' % c, '"%s"' % r)
-    if cols == 0:
-        sys.exit("no Q-Link column bounds found in TUI.json")
-    open(tui_path, "w").write(text)
+    def png(name, canvas, alpha=True):
+        write_png(os.path.join(out, name), canvas.w, canvas.h, canvas.rgba_bytes(), alpha)
 
-    ql_path = os.path.join(tui_path_dir, "Q-Links.json")
-    ql = open(ql_path).read()
-    if '"Bank Direction": "Column"' not in ql:
-        sys.exit("no column banks in Q-Links.json")
-    open(ql_path, "w").write(ql.replace('"Bank Direction": "Column"', '"Bank Direction": "%s"' % BANK_DIRECTION))
+    png("cap.png", dt_art.cap_image(dt_art.KNOB))
+    png("cap_bg.png", Canvas(dt_art.KNOB, dt_art.KNOB))
+
+    defs = {}
+
+    def knob_type(accent, param):
+        pname = names[param]
+        bi = pname in BIPOLAR
+        menu = param in choice
+        kind = "bi" if bi else "uni"
+        ring = "ring_%s_%s.png" % (colour_name(accent), kind)
+        frames = 15 if bi else 16
+        if not os.path.exists(os.path.join(out, ring)):
+            write_strip(os.path.join(out, ring), dt_art.ring_frames(dt_art.KNOB, frames, bi, accent))
+        key = "knob_%s_%s" % (colour_name(accent), "menu" if menu else kind)
+        if key not in defs:
+            overlay = "menu overlay" if menu else "knob overlay bipolar" if bi else "knob overlay"
+            defs[key] = knob_def(key, ring, frames, accent, overlay)
+        return key
+
+    def captioned(file_stem, w, h, caption, accent):
+        for state, on in (("on", True), ("off", False)):
+            png("%s_%s.png" % (file_stem, state), dt_art.pad(w, h, on, accent, masks[dt_art.caption_spec(caption)]))
+        return file_stem + "_on.png", file_stem + "_off.png"
+
+    tabs = []
+    for n, (name, family, accent) in enumerate(dt_art.PAGES):
+        bg = "bg_%s.png" % name.lower()
+        png(bg, dt_art.background(name, masks), alpha=False)
+        comps = [image("Background", bg, "0 0 1280 628")]
+        xs = KNOB_X_MAIN if name == "MAIN" else KNOB_X_PAGE
+        if name == "MAIN":
+            comps += [value_label("Status", index["Status"], "340 14 820 40", 26.0, "ffffffff"),
+                      value_label("Sample", index["Sample"], "340 56 820 34", 22.0, "ff9a9a9c")]
+            first = index["Src Main"]
+            for r in range(2):
+                for c in range(8):
+                    t = r * 8 + c + 1
+                    on, off = captioned("pad_%d" % t, PAD_W, PAD_H, str(t), accent)
+                    comps.append(button("Pad %d" % t, first + t, on, off, "%d %d %d %d" %
+                                        (PAD_X + c * (PAD_W + GAP), PAD_Y + r * (PAD_H + GAP), PAD_W, PAD_H)))
+            for i, (caption, s) in enumerate(BUSES):
+                on, off = captioned("bus_" + caption.lower(), BUS_W, PAD_H, caption, accent)
+                comps.append(button("Bus " + caption, first + s, on, off, "%d %d %d %d" %
+                                    (PAD_X + i * (BUS_W + GAP), BUS_Y, BUS_W, PAD_H)))
+            for i, (caption, pname) in enumerate((("MUTE", "Mute"), ("READ", "Read"))):
+                on, off = captioned("sw_" + caption.lower(), SWITCH_W, PAD_H, caption, SWITCH_GREY)
+                comps.append(button("Switch " + caption, index[pname], on, off, "%d %d %d %d" %
+                                    (SWITCH_X, PAD_Y + i * (PAD_H + GAP), SWITCH_W, PAD_H)))
+            if into_build:
+                on, off = captioned("sw_invert", SWITCH_W, PAD_H, "INVERT", SWITCH_GREY)
+                comps.append(button("Switch INVERT", index["Invert"], on, off, "%d %d %d %d" % (SWITCH_X, BUS_Y, SWITCH_W, PAD_H)))
+        for x, pname in zip(xs, KNOBS[name]):
+            p = index[pname]
+            comps.append(slot_entry(pname, knob_type(accent, p), p, x))
+        tabs.append(tab(name, n, comps))
+
+    repl = [{"key": "Parameter %d" % i, "value": plist[i]["choices"]} for i in sorted(choice) if plist[i].get("choices")]
+    overlays = open(OVERLAYS).read().strip()
+    text = ('{"pageData": {"version": 1, "componentDefinitions": {"version": 2, "importFiles": [], '
+            '"localComponentDefinitions": [%s, %s]}, "replacementStrings": %s, '
+            '"info": {"version": 1, "type": "CompleteDescription"}, "tabs": %s}}') % (
+        ", ".join(json.dumps(d) for d in defs.values()), overlays, json.dumps(repl), json.dumps(tabs))
+    json.loads(text)   # (well-formed; the duplicate keys of the overlays survive only in `text`)
+    open(os.path.join(out, "TUI.json"), "w").write(text)
+
+    def bank(n, ps):
+        q = {"Q-Link %d" % i: -1 for i in range(1, 17)}
+        for i, p in enumerate(ps):
+            q["Q-Link %d" % (i + 1)] = p
+        return {"Tab": n, "SubTab": 1, "Bank Direction": "RowTopDown", "Q-Links": q}
+    program = {"Q-Link %d" % i: i - 1 for i in range(1, 17)}
+    program["Q-Link 2"] = index["MIDI"]   # was the legacy Source: turning it would collapse the source set
+    ql = {"version": 4, "info": {"version": 1, "type": "CompleteDescription"},
+          "Screen Mode Q-Links": {"version": 4, "map": [bank(n + 1, [index[k] for k in KNOBS[name]])
+                                                       for n, (name, _, _) in enumerate(dt_art.PAGES)]},
+          "Program Mode Q-Links": program}
+    json.dump(ql, open(os.path.join(out, "Q-Links.json"), "w"), indent=4)
 
     if into_build:
         dest = os.path.join(PLUGIN, "build", "Shostak - VST - DT Track", "Plugin Skins")
@@ -227,7 +254,7 @@ def main():
         dest = os.path.join(PLUGIN, "skins")
     if os.path.isdir(dest):
         shutil.rmtree(dest)
-    shutil.copytree(gen_out, dest)
+    shutil.copytree(out, dest)
     shutil.rmtree(out)
     print("wrote", os.path.relpath(dest, ROOT))
 
