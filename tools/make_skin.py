@@ -43,7 +43,7 @@ def label(index, name, bounds, colour, height):
         "case": "Original",
     }
     entry = {
-        "version": 1,
+        "version": 2,   # a component entry is version 2 (with 1 the MPC shows an empty grey screen)
         "componentData": {
             "version": 1,
             "name": name,
