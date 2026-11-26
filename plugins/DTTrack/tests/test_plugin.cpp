@@ -351,7 +351,7 @@ void testSourceSet()
         slot->othersMask.store(0);
         p.process(2);
         p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
-        check(std::string(text) == "Connected" && g_automate[kStatusIdx] >= 1, "status_warns: gone when the other stops");
+        check(std::string(text) == "Connected: Digitakt II" && g_automate[kStatusIdx] >= 1, "status_warns: gone when the other stops");
         setSrc(p, 1, false);
         p.process(2);
         p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
@@ -361,6 +361,24 @@ void testSourceSet()
         p.process(2);
         p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx + 1, 0, text, 0);
         check(std::string(text) == "MIDI off: several tracks", "sample_line: Auto with two tracks says why");
+
+        // A first Digitakt on the port (device.h).
+        dtb::testSetDevice(dtb::kDigitakt1);
+        p.process(2);
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
+        check(std::string(text) == "Connected: Digitakt 1", "dt1_status: names the first Digitakt");
+        p.e->dispatcher(p.e, effGetParamDisplay, ccIndex("x_chorus"), 0, text, 0);
+        check(std::string(text) == "n/a", "dt1_display: Chorus is n/a on a DT1");
+        p.e->dispatcher(p.e, effGetParamDisplay, ccIndex("l3_speed"), 0, text, 0);
+        check(std::string(text) == "n/a", "dt1_display: LFO3 is n/a on a DT1");
+        p.e->dispatcher(p.e, effGetParamDisplay, ccIndex("a_attack"), 0, text, 0);
+        check(std::string(text) != "n/a", "dt1_display: Attack is there");
+        setSrc(p, 9, true);
+        p.process(2);
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
+        check(std::string(text) == "Track 9: not on Digitakt 1", "dt1_status: Track 9 is not on a DT1");
+        setSrc(p, 9, false);
+        dtb::testSetDevice(dtb::kDigitakt2);
         slot->othersMask.store(0);
         dtb::testSetState(dtb::kStopped);
     }

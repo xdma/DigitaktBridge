@@ -41,10 +41,12 @@ double nowSeconds()
 
 // Desktop builds (host simulator): no Overbridge, the plugin outputs silence.
 namespace dtb {
-namespace { float g_silence[kRingFrames * kChannels]; InstanceStats g_slot; State g_testState = kStopped; }
+namespace { float g_silence[kRingFrames * kChannels]; InstanceStats g_slot; State g_testState = kStopped; Device g_testDevice = kDigitakt2; }
 InstanceStats* acquire() { return &g_slot; }
 void release(InstanceStats*) {}
 void testSetState(State s) { g_testState = s; }
+void testSetDevice(Device d) { g_testDevice = d; }
+Device device() { return g_testDevice; }
 State state() { return g_testState; }
 const float* ring() { return g_silence; }
 uint64_t written() { return 0; }
@@ -62,6 +64,7 @@ double sharedTarget(double own) { return own; }
 
 #include "libusb.h"
 #include "ow_engine.h"
+#include "dt1_desc.h"
 #include "dt2_desc.h"
 #include "usb_dl.h"
 
@@ -103,6 +106,8 @@ std::atomic<bool> g_run{false};
 float* g_ring = nullptr;       // allocated once, never freed (readers may still look at it)
 std::atomic<uint64_t> g_written{0};
 std::atomic<int> g_state{kStopped};
+std::atomic<int> g_device{kNoDevice};   // the Digitakt last found
+int g_outputs = kChannels;              // the running engine's channels per frame (set before it starts)
 InstanceStats g_slots[kMaxSlots];
 char g_error[256] = "";
 
@@ -138,19 +143,26 @@ size_t readSpace(void*) { return 0; }
 
 size_t writeFrames(void*, const char* buf, size_t size)
 {
-    const size_t frames = size / (kChannels * sizeof(float));
+    const int outputs = g_outputs;
+    const size_t frames = size / (outputs * sizeof(float));
     const float* src = (const float*) buf;
     uint64_t w = g_written.load(std::memory_order_relaxed);
-    size_t done = 0;
-    while (done < frames)
+    if (outputs == kChannels)
     {
-        size_t pos = (size_t) (w % kRingFrames);
-        size_t n = frames - done;
-        if (n > (size_t) kRingFrames - pos) n = kRingFrames - pos;
-        memcpy(g_ring + pos * kChannels, src + done * kChannels, n * kChannels * sizeof(float));
-        done += n;
-        w += n;
+        size_t done = 0;
+        while (done < frames)
+        {
+            size_t pos = (size_t) (w % kRingFrames);
+            size_t n = frames - done;
+            if (n > (size_t) kRingFrames - pos) n = kRingFrames - pos;
+            memcpy(g_ring + pos * kChannels, src + done * kChannels, n * kChannels * sizeof(float));
+            done += n;
+            w += n;
+        }
     }
+    else   // a Digitakt (1): into the Digitakt II's layout, frame by frame (device.h)
+        for (size_t i = 0; i < frames; ++i, ++w)
+            dt1::toCanonical(src + i * outputs, g_ring + (size_t) (w % kRingFrames) * kChannels);
     g_written.store(w, std::memory_order_release);
 
     // Delay-locked loop on (time, frames written). Bandwidth ~0.5 Hz.
@@ -224,8 +236,8 @@ void writeStatus(double& lastT, uint64_t& lastW)
     FILE* f = fopen(tmp, "w");
     if (!f) return;
     static const char* kStates[] = {"stopped", "searching", "starting", "streaming", "error"};
-    fprintf(f, "state %s\nerror %s\nwritten %llu\nrate_measured %.1f\nrate_model %.3f\n",
-            kStates[g_state.load()], g_error, (unsigned long long) w, measured, m.rate);
+    fprintf(f, "state %s\ndevice %s\nerror %s\nwritten %llu\nrate_measured %.1f\nrate_model %.3f\n",
+            kStates[g_state.load()], g_device.load() == kNoDevice ? "none" : deviceName(device()), g_error, (unsigned long long) w, measured, m.rate);
     for (int i = 0; i < kMaxSlots; ++i)
     {
         InstanceStats& s = g_slots[i];
@@ -240,7 +252,8 @@ void writeStatus(double& lastT, uint64_t& lastW)
     rename(tmp, kStatusPath);
 }
 
-bool findDevice(uint8_t& bus, uint8_t& address)
+// The first Digitakt II or Digitakt (1) in Overbridge mode; its descriptor into desc.
+bool findDevice(uint8_t& bus, uint8_t& address, const ow_device_desc*& desc)
 {
     libusb_context* ctx = nullptr;
     if (libusb_init(&ctx)) return false;
@@ -251,8 +264,9 @@ bool findDevice(uint8_t& bus, uint8_t& address)
     {
         libusb_device_descriptor dd;
         if (libusb_get_device_descriptor(list[i], &dd)) continue;
-        if (dd.idVendor == 0x1935 && dd.idProduct == DT2_DESC.pid)
+        if (dd.idVendor == 0x1935 && (dd.idProduct == DT2_DESC.pid || dd.idProduct == DT1_DESC.pid))
         {
+            desc = dd.idProduct == DT1_DESC.pid ? &DT1_DESC : &DT2_DESC;
             bus = libusb_get_bus_number(list[i]);
             address = libusb_get_device_address(list[i]);
             found = true;
@@ -284,19 +298,22 @@ void managerMain()
     {
         g_state.store(kSearching);
         uint8_t bus = 0, address = 0;
-        if (!findDevice(bus, address))
+        const ow_device_desc* desc = nullptr;
+        if (!findDevice(bus, address, desc))
         {
-            snprintf(g_error, sizeof g_error, "Digitakt II not found (USB CONFIG = Overbridge?)");
+            snprintf(g_error, sizeof g_error, "Digitakt not found (USB CONFIG = Overbridge?)");
             writeStatus(lastT, lastW);
             sleepWhileRunning(1.0);
             continue;
         }
 
+        g_device.store(desc == &DT1_DESC ? kDigitakt1 : kDigitakt2);
+        g_outputs = (int) desc->outputs;   // (the engine thread starts after this)
         g_state.store(kStarting);
         ow_device* dev = (ow_device*) calloc(1, sizeof(ow_device));   // the engine frees it
-        dev->desc = DT2_DESC;
+        dev->desc = *desc;
         dev->vid = 0x1935;
-        dev->pid = DT2_DESC.pid;
+        dev->pid = desc->pid;
         dev->bus = bus;
         dev->address = address;
 
@@ -402,6 +419,7 @@ void release(InstanceStats* slot)
 }
 
 State state() { return (State) g_state.load(std::memory_order_relaxed); }
+Device device() { return (Device) g_device.load(std::memory_order_relaxed); }
 const float* ring() { return g_ring; }
 uint64_t written() { return g_written.load(std::memory_order_acquire); }
 

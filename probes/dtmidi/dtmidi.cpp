@@ -59,11 +59,11 @@ bool openClient()
 
 bool connectDigitakt()
 {
-    target = A.findClient("Digitakt II");
-    if (target < 0) { std::printf("no ALSA client with \"Digitakt II\" in its name\n"); return false; }
+    target = A.findClient("Digitakt");   // "Elektron Digitakt" (DT1) or "Digitakt II"
+    if (target < 0) { std::printf("no ALSA client with \"Digitakt\" in its name\n"); return false; }
     const int a = A.connectTo(h, outPort, target, 0);
     const int b = A.connectFrom(h, inPort, target, 0);
-    std::printf("Digitakt II = client %d; connect out %d, in %d\n", target, a, b);
+    std::printf("Digitakt = client %d; connect out %d, in %d\n", target, a, b);
     return a >= 0;
 }
 

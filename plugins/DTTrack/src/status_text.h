@@ -1,7 +1,8 @@
 // status_text.h - what DT Track's two text lines on MAIN say.
 //
-// Line 1 (status): the connection, or a warning that a source of this instance is doubled by
-// another live DT Track (the same pair on both, or Main on one and a track or return on the
+// Line 1 (status): the connection (and which Digitakt), a warning that a source this Digitakt
+// does not have is on (a first Digitakt: Track 9-16, Delay, Reverb, Chorus), or a warning that a
+// source of this instance is doubled by another live DT Track (the same pair on both, or Main on one and a track or return on the
 // other: Main holds them already). Line 2 (sample): the MIDI track's sample name, or why no MIDI
 // goes out. The MPC copies display text into 32 bytes: every text here is ASCII and at most 31.
 //
@@ -9,6 +10,7 @@
 // a new value, so the MPC asks for the text again.
 #pragma once
 
+#include "device.h"
 #include "source_set.h"
 
 #include <cstdint>
@@ -20,13 +22,15 @@ namespace dtb::status {
 enum Msg : int
 {
     kStopped = 0, kSearching, kStarting, kUsbError, kConnected, kNoMidiPort, kNoSource,
-    kAlsoOnOther, kAlsoInMain, kMainDoubles, kNumMsg
+    kAlsoOnOther, kAlsoInMain, kMainDoubles,
+    kConnectedDt1, kNotOnDt1,   // (appended 2026-11-26: codes are append-only)
+    kNumMsg
 };
 
 struct Status
 {
     Msg msg;
-    int pair;   // the doubled pair for the three warnings, else 0
+    int pair;   // the doubled (or missing) pair for the warnings, else 0
 };
 
 // The returns and the tracks: what Main already holds. (Input reaches Main only if the Digitakt
@@ -41,7 +45,8 @@ inline int lowest(uint32_t m)
 }
 
 // bridgeState: dtb::State (0 stopped, 1 searching, 2 starting, 3 streaming, 4 error).
-inline Status compute(int bridgeState, bool midiPortUp, int midiTrack, uint32_t mask, uint32_t others)
+inline Status compute(int bridgeState, bool midiPortUp, int midiTrack, uint32_t mask, uint32_t others,
+                      Device dev = kDigitakt2)
 {
     switch (bridgeState)
     {
@@ -52,11 +57,12 @@ inline Status compute(int bridgeState, bool midiPortUp, int midiTrack, uint32_t 
         default: return {kStopped, 0};
     }
     if (mask == 0) return {kNoSource, 0};
+    if (const uint32_t missing = mask & ~pairsOf(dev)) return {kNotOnDt1, lowest(missing)};
     if (const uint32_t d = mask & others) return {kAlsoOnOther, lowest(d)};
     if ((mask & sources::kMain) && (others & kInMain)) return {kMainDoubles, lowest(others & kInMain)};
     if ((others & sources::kMain) && (mask & kInMain)) return {kAlsoInMain, lowest(mask & kInMain)};
     if (midiTrack >= 0 && !midiPortUp) return {kNoMidiPort, 0};
-    return {kConnected, 0};
+    return {dev == kDigitakt1 ? kConnectedDt1 : kConnected, 0};
 }
 
 inline int code(Status s) { return (int) s.msg * 32 + s.pair; }
@@ -83,7 +89,9 @@ inline std::string text(Status s)
         case kSearching: return "Looking for the Digitakt (USB)";
         case kStarting: return "Starting Overbridge...";
         case kUsbError: return "USB error: replug the Digitakt";
-        case kConnected: return "Connected";
+        case kConnected: return "Connected: Digitakt II";
+        case kConnectedDt1: return "Connected: Digitakt 1";
+        case kNotOnDt1: return pairName(s.pair) + ": not on Digitakt 1";
         case kNoMidiPort: return "Connected, MIDI port not found";
         case kNoSource: return "No source on";
         case kAlsoOnOther: return pairName(s.pair) + " also on another DT";
@@ -94,7 +102,7 @@ inline std::string text(Status s)
 }
 
 // midiChoice: 0 Auto, 1 Off, 2.. Track n. name: the MIDI track's sample name, or nullptr.
-inline std::string sampleLine(int midiChoice, uint32_t mask, int midiTrack, const char* name)
+inline std::string sampleLine(int midiChoice, uint32_t mask, int midiTrack, const char* name, Device dev = kDigitakt2)
 {
     if (midiTrack >= 0)
     {
@@ -106,6 +114,7 @@ inline std::string sampleLine(int midiChoice, uint32_t mask, int midiTrack, cons
         return line;
     }
     if (midiChoice == 1) return "MIDI off";
+    if (midiChoice >= 2 && midiChoice - 2 >= trackCount(dev)) return "MIDI off: DT1 has 8 tracks";
     const uint32_t t = mask & sources::kTracks;
     if (midiChoice == 0 && (t & (t - 1)) != 0) return "MIDI off: several tracks";
     return " ";

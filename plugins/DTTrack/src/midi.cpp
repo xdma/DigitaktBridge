@@ -15,7 +15,8 @@ namespace dtb::midi {
 
 namespace {
 
-constexpr char kTarget[] = "Digitakt II";   // matched inside the ALSA client name
+constexpr char kTarget[] = "Digitakt";   // matched inside the ALSA client name: "Elektron Digitakt" (DT1),
+                                        // "Elektron Digitakt II"
 constexpr int kTargetPort = 0;
 constexpr int kMaxInput = 256;              // input events per poll at most
 

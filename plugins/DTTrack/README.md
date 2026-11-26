@@ -1,24 +1,24 @@
 # DT Track
 
-Plays one Digitakt II track live on an MPC track, over USB (Overbridge), so each Digitakt track can get its own
-MPC effects. You can also play that track from the MPC (pads, keyboard, sequencer) and shape it with the Q-Links.
+Plays one Digitakt track live on an MPC track, over USB (Overbridge), so each Digitakt track can get its own
+MPC effects. Works with a Digitakt II and with the first Digitakt (see "First Digitakt" below). You can also play that track from the MPC (pads, keyboard, sequencer) and shape it with the Q-Links.
 Prototype.
 
 ## Use
 
-1. Digitakt II: USB CONFIG = Overbridge, USB cable into the MPC's rear USB-A port.
+1. Digitakt (II or the first one, OS 1.53+): USB CONFIG = Overbridge, USB cable into the MPC's rear USB-A port.
 2. MPC (MPC OS 3.10.1+): Preferences → Enhancements (Beta) → Enable Enhancements and External Plugin Support.
 3. Put DT Track on a plugin track (External Plugins). On MAIN tap the sources it plays. Add MPC effects after it.
 4. One instance per Digitakt track you want. They share one USB connection.
 
-### Digitakt II settings for MIDI
+### Digitakt settings for MIDI
 
 DT Track talks to the Digitakt's USB MIDI port directly (no MPC MIDI routing needed). On the Digitakt,
 SETTINGS → MIDI CONFIG:
 
 | Menu | Setting | Why |
 | --- | --- | --- |
-| CHANNELS | Track N on channel N (1–16) | DT Track sends to the track's own channel |
+| CHANNELS | Track N on channel N (1–16; 1–8 on a first Digitakt) | DT Track sends to the track's own channel |
 | PORT CONFIG → INPUT FROM | USB or MIDI+USB | notes and CCs arrive over USB |
 | PORT CONFIG → RECEIVE NOTES, RECEIVE CC/NRPN | ON | |
 | PORT CONFIG → OUTPUT TO | USB or MIDI+USB | so DT Track's knobs follow the Digitakt's encoders |
@@ -26,6 +26,21 @@ SETTINGS → MIDI CONFIG:
 | PORT CONFIG → ENCODER DEST | INT+EXT | |
 | PORT CONFIG → OUTPUT CH | TRK CH | so an encoder's CC says which track it belongs to |
 | PORT CONFIG → TRIG KEY DEST | INT | trig keys must not come back as notes |
+
+### First Digitakt
+
+DT Track finds whichever Digitakt is on the USB port; the status line says which ("Connected: Digitakt 1").
+What a first Digitakt changes:
+
+- 8 audio tracks, and its Overbridge track outputs are mono (pre-pan): DT Track plays each on both sides. It has
+  no Delay, Reverb or Chorus outputs. Pads 9–16, DELAY, REVERB and CHORUS stay silent, and the status line says
+  so ("Track 9: not on Digitakt 1"). MIDI to tracks 9–16 is off ("MIDI off: DT1 has 8 tracks"): those channels
+  belong to its MIDI tracks.
+- The knobs send the first Digitakt's own CC numbers (they differ for AMP and the FX sends). Chorus and the LFO3
+  page send nothing (their values read "n/a"). LFO destinations it does not have (Bank, Filter Type, Env Reset,
+  Base-Width routing, Key Tracking, Amp Sustain and Release, Chorus Send, Overdrive routing) send nothing either:
+  the Digitakt keeps the destination it had.
+- LFO Speed and Depth go out at 128 steps (the first Digitakt takes no fine CC for them).
 
 ## Pages
 
@@ -96,7 +111,7 @@ depends on the filter type and the machine (for example Feedback on the comb fil
 - Instances share one read timeline so they stay sample-aligned. Checked on the Mac only. Known weak spot: an
   instance added while it runs earlier in the host cycle than the ones already playing may stay one block
   (about 3 ms) behind; re-adding it fixes it. Only matters when summing correlated sources (Main plus a track).
-- Not done: sending audio to the Digitakt, other Overbridge devices.
+- Not done: sending audio to the Digitakt, Overbridge devices other than the Digitakt II and the first Digitakt.
 
 On the MPC, `/tmp/dttrack-status.txt` (audio) and `/tmp/dttrack-midi.txt` (MIDI, sample names) show what is going on.
 

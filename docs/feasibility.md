@@ -339,3 +339,33 @@ Checks with Dima on the full build:
 - Memory: `Shmem` did not grow at all with DT Track loaded and every tab visited (the pictures took +124 MB);
   `MemAvailable` fell by about 30 MB over the whole project load. Decoded size of the skin's images: 33.5 MB.
 - CPU (Mac benchmark of `StreamReader`, 128-frame blocks): 19 sources cost about 3 single sources.
+
+## Step 12: the first Digitakt (2026-11-26)
+
+Branch `feat/dttrack-dt1`. A Digitakt (MK1), OS 1.54, USB CONFIG = Overbridge, on the Live III's rear USB-A port.
+
+USB and MIDI, measured:
+- `1935:0b2c` "Elektron Digitakt", the same 6 interfaces as the Digitakt II (0–3 vendor, unbound; 4–5 USB
+  audio control and MIDI on snd-usb-audio). ALSA card 2 "Digitakt" (MIDI only), sequencer client
+  "Elektron Digitakt", port 0. DT Track's MIDI now matches "Digitakt" (both models).
+- SysEx (`dtmidi sysex`): ping device id 12 (DT2: 42), OS "1.54", RAM read 8 tracks with slots and hashes,
+  path by hash gives the names. Same protocol, no change needed.
+- Overbridge (`dtrec`, now model-aware): Overwitch's "Digitakt" entry, protocol 2, 12 channels: Main L/R,
+  Track 1–8 mono, Input L/R. 48001.5 Hz measured, 168 frames per delivery (24 blocks), 6.4 % CPU. The ported
+  engine's v2 init is the same function as v2.1, so the keep-the-MIDI-driver change covers it.
+
+CC numbers, read off the DT1 by turning its encoders on track 1 (`dtmidi listen`; PARAM OUTPUT = CC,
+OUTPUT CH = TRK CH):
+- AMP: attack 78, hold 79, decay 80, overdrive 81, delay send 82, reverb send 83, pan 10, volume 7.
+- LFO1: speed 102, depth 109, destination 105, wave 106. LFO2 exists: speed 112, depth 119, destination 115,
+  wave 116. No LSB is ever sent (the value repeats while the screen moves in fine steps).
+- LFO destination codes: 0, 17–24, 26–45 (25 skipped), the same as Performer's Overbridge mapping. LFO2 also
+  offers 1–3, 5–8 (LFO1's speed, multiplier, fade, wave, phase, trig mode, depth).
+- Waves 0–6. Mute: CC 94 = 127 on channel 1 muted track 1 (Dima saw it).
+
+DT Track with a DT1 (`device.h`): the bridge finds either PID and writes a DT1 frame into the 42-channel ring in
+the Digitakt II's layout (mono track on both sides, missing pairs zero), so the readers and source sets are
+unchanged. `cc_params.h` has a DT1 CC column and DT1 destination codes; controls a DT1 lacks (Chorus, LFO3, 9
+destinations) send nothing and show "n/a". MIDI never goes past track 8 on a DT1 (Dima's channels 9 and 10 are
+FX and Auto). `dthost` with 5 instances (Main, Track 1, 2, 8, 9): status "device Digitakt", streaming at
+47992.8 Hz; Main stereo, Track 1 and 2 mono (L = R), Track 8 silent as in the raw capture, Track 9 silent.

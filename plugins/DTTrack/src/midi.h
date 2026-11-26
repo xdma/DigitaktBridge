@@ -1,13 +1,13 @@
-// midi.h - DT Track's one MIDI connection to the Digitakt II, shared by every instance.
+// midi.h - DT Track's one MIDI connection to the Digitakt (II or the first one), shared by every instance.
 //
 // The MPC discards MIDI a plugin sends to the host, so DT Track opens its own ALSA
-// sequencer client ("DT Track") and connects it straight to the Digitakt II's USB MIDI
+// sequencer client ("DT Track") and connects it straight to the Digitakt's USB MIDI
 // port (alsa_dl.h). One worker thread per process owns that client:
 //   - each instance pushes notes and CCs from its audio thread into its own lock-free
 //     ring (Port::send*); the worker sends them;
 //   - CCs the Digitakt sends (its encoders) are routed to the instances whose channel
 //     matches, into a second ring per instance (Port::popInbound);
-//   - the worker reads the 16 tracks' sample names over SysEx (elektron_sysex.h) on
+//   - the worker reads the tracks' sample names (16, or 8 on a first Digitakt) over SysEx (elektron_sysex.h) on
 //     connect and on request (Source change, the Read button), into a table any thread may
 //     read. Never periodically: each read (~11 KB, ~260 ms) makes the Digitakt's LEDs lag
 //     behind its sound for a moment (feasibility.md, step 6).

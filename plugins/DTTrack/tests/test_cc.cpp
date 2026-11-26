@@ -165,6 +165,68 @@ int main()
     blocks(s, v, 3, sink, 5);
     check(sink.got.size() == 1 && sink.got[0].v == 90, "a full ring: sent again on a later block");
 
+    {
+        // dt1_cc_map: the first Digitakt's numbers (read off a DT1 on 2026-11-26), MSB only, nothing
+        // for controls it does not have.
+        using dtb::kDigitakt1;
+        Sender s1;
+        Sink k1;
+        int w[kCount];
+        for (int i = 0; i < kCount; ++i) w[i] = kDefs[i].def;
+        s1.rebaseline(w);
+        auto settle = [&] { for (int i = 0; i < Sender::kQuietFrames / kBlock + 2; ++i) s1.process(w, 0, kBlock, k1, kDigitakt1); };
+        auto turn = [&](const char* id, int value) {
+            k1.got.clear();
+            w[index(id)] = value;
+            for (int i = 0; i < 2; ++i) s1.process(w, 0, kBlock, k1, kDigitakt1);
+        };
+        settle();
+        check(k1.got.empty(), "dt1_cc_map: nothing on load");
+        turn("a_attack", 20);
+        check(k1.got.size() == 1 && k1.got[0].cc == 78 && k1.got[0].v == 20, "dt1_cc_map: Attack is CC 78");
+        turn("a_pan", 70);
+        check(k1.got.size() == 1 && k1.got[0].cc == 10, "dt1_cc_map: Pan is CC 10");
+        turn("a_volume", 90);
+        check(k1.got.size() == 1 && k1.got[0].cc == 7, "dt1_cc_map: Amp Vol is CC 7");
+        turn("x_delay", 30);
+        check(k1.got.size() == 1 && k1.got[0].cc == 82, "dt1_cc_map: Delay send is CC 82");
+        turn("x_drive", 30);
+        check(k1.got.size() == 1 && k1.got[0].cc == 81, "dt1_cc_map: Drive is overdrive, CC 81");
+        turn("l1_depth", 8492);
+        check(k1.got.size() == 1 && k1.got[0].cc == 109 && k1.got[0].v == (8492 >> 7), "dt1_cc_map: LFO1 depth: CC 109, no LSB");
+        turn("l2_speed", 9000);
+        check(k1.got.size() == 1 && k1.got[0].cc == 112 && k1.got[0].v == (9000 >> 7), "dt1_cc_map: LFO2 speed: CC 112, no LSB");
+        turn("l1_dest", 10);
+        check(k1.got.size() == 1 && k1.got[0].cc == 105 && k1.got[0].v == 26, "dt1_cc_map: LFO1 Dest Freq sends code 26");
+        turn("l2_dest", 33);
+        check(k1.got.size() == 1 && k1.got[0].cc == 115 && k1.got[0].v == 19, "dt1_cc_map: LFO2 Dest Bit Red sends code 19");
+        turn("l1_dest", 3);
+        check(k1.got.empty() && !available(kDefs[index("l1_dest")], 3, kDigitakt1), "dt1_cc_map: Bank is no DT1 destination: nothing sent");
+        turn("x_chorus", 50);
+        check(k1.got.empty(), "dt1_cc_map: no chorus on a DT1: nothing sent");
+        turn("l3_speed", 9000);
+        turn("l3_dest", 10);
+        check(k1.got.empty(), "dt1_cc_map: no LFO3 on a DT1: nothing sent (its CC 78 is Attack there)");
+        for (int i = 0; i < Sender::kGuardFrames / kBlock + 2; ++i) s1.process(w, 0, kBlock, k1, kDigitakt1);   // past the echo guard
+        int val = 0;
+        check(s1.inbound(78, 40, w, val, kDigitakt1) == index("a_attack") && val == 40, "dt1_cc_map: inbound CC 78 is Attack, not LFO3");
+        check(s1.inbound(105, 45, w, val, kDigitakt1) == index("l1_dest") && val == 32, "dt1_cc_map: inbound code 45 is Volume");
+        check(s1.inbound(115, 3, w, val, kDigitakt1) == -1, "dt1_cc_map: LFO2 aimed at LFO1 (code 3) is ignored");
+        check(s1.inbound(59, 5, w, val, kDigitakt1) == -1, "dt1_cc_map: no LSBs on a DT1");
+        check(s1.inbound(12, 5, w, val, kDigitakt1) == -1, "dt1_cc_map: CC 12 is not chorus on a DT1");
+        int dt1Codes = 0;
+        for (int i = 0; i < kDestCount; ++i) dt1Codes += kDestCodes1[i] >= 0;
+        check(dt1Codes == 29, "dt1_cc_map: None + the 28 destinations the DT1's DEST encoder sent");
+
+        // The device changes (or is not known yet): nothing goes out for values set meanwhile.
+        k1.got.clear();
+        w[index("f_freq")] = 33;
+        s1.process(w, 0, kBlock, k1, dtb::kNoDevice);
+        s1.process(w, 0, kBlock, k1, dtb::kDigitakt2);
+        s1.process(w, 0, kBlock, k1, dtb::kDigitakt2);
+        check(k1.got.empty(), "dt1_cc_map: no device known, then a new one: no sends");
+    }
+
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

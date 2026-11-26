@@ -2,11 +2,12 @@
 //
 // All instances live in the MPC process and load the same .so, so this state is
 // process-wide. The first instance starts a manager thread that finds the
-// Digitakt II, starts Overwitch's engine and keeps reconnecting; the last one
-// stops it.
+// Digitakt (II or the first one, device.h), starts Overwitch's engine and keeps
+// reconnecting; the last one stops it.
 //
 // Data path: the engine's USB thread writes every 48 kHz frame (all 42 output
-// channels, float) into one ring. Instances read it without locks, each with
+// channels of a Digitakt II, float; a Digitakt (1)'s 12 laid out the same way,
+// device.h) into one ring. Instances read it without locks, each with
 // its own read position, and resample their own pair of channels to 44.1 kHz.
 //
 // The writer also keeps a smooth model of the write position over time (a
@@ -17,11 +18,12 @@
 #include <atomic>
 #include <cstdint>
 
+#include "device.h"
 #include "timeline.h"
 
 namespace dtb {
 
-constexpr int kChannels   = 42;      // Digitakt II Overbridge outputs
+constexpr int kChannels   = 42;      // ring channels: the Digitakt II's Overbridge outputs
 constexpr int kRingFrames = 16384;   // power of two; ~340 ms at 48 kHz
 constexpr double kStreamRate = 48000.0;
 
@@ -35,7 +37,7 @@ constexpr int kBurstFrames = (int) kBlocksPerTransfer * 7;
 enum State : int
 {
     kStopped = 0,     // no instance or library missing
-    kSearching,       // looking for the Digitakt II
+    kSearching,       // looking for a Digitakt
     kStarting,
     kStreaming,
     kError,
@@ -79,6 +81,7 @@ void release(InstanceStats* slot);
 
 // Audio-thread safe accessors.
 State state();
+Device device();                     // the Digitakt last found on USB (kNoDevice: none yet)
 const float* ring();                 // kRingFrames * kChannels floats, interleaved
 uint64_t written();                  // total frames written (acquire load)
 bool model(Model& out);              // false if no model yet
@@ -92,6 +95,7 @@ double sharedTarget(double own);
 #if !defined(__linux__)
 // Desktop builds only (tests): the state the stub bridge reports.
 void testSetState(State s);
+void testSetDevice(Device d);        // (kDigitakt2 until set)
 #endif
 
 } // namespace dtb

@@ -1,8 +1,11 @@
-// cc_params.h - the Digitakt II controls DT Track puts on Q-Links, and when they are sent.
+// cc_params.h - the Digitakt controls DT Track puts on Q-Links, and when they are sent.
 //
 // CC numbers: Digitakt II manual OS 1.17, appendix B, as transcribed in Digitakt AI
 // Performer (docs/knowledge/digitakt-2.md, devices/digitakt2/cc.json: "verified": false,
 // only a few checked on a DT2). All go to the track's own channel.
+// The first Digitakt (cc1, kDestCodes1): every number below was read off a DT1 (OS 1.54) on
+// 2026-11-26 by turning its encoders (they send CC; mute 94 checked by sending it). It sends no
+// LSBs, so DT Track sends it the MSB only. It has no chorus and no LFO3: those send nothing.
 //
 // When a value goes out (Dima's rule, 2026-11-25): only when it changes after load. The
 // current values become the baseline, without sending, after construction, state or
@@ -17,7 +20,10 @@
 // Audio thread only, no allocation.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+
+#include "device.h"
 
 namespace dtb::cc {
 
@@ -31,45 +37,46 @@ struct Def
     int lsb;            // HiRes: the LSB CC; else -1
     Kind kind;
     int def;            // starting value (0..127, 0..16383 for HiRes, a choice index for Dest/Wave)
+    int cc1;            // the first Digitakt's CC (no LSB); -1: it has no such control
 };
 
 // Append only: the order is the controls' order (DTTrack.cpp maps it to parameter indices).
 constexpr Def kDefs[] = {
-    {"mute", "Mute", 94, -1, Kind::Switch, 0},
+    {"mute", "Mute", 94, -1, Kind::Switch, 0, 94},
     // SOUND: FILTER
-    {"f_freq", "Freq", 74, -1, Kind::Value, 127},
-    {"f_reso", "Reso", 75, -1, Kind::Value, 0},
-    {"f_env", "Env Depth", 77, -1, Kind::Bipolar, 64},
-    {"f_decay", "F.Decay", 71, -1, Kind::Value, 64},
+    {"f_freq", "Freq", 74, -1, Kind::Value, 127, 74},
+    {"f_reso", "Reso", 75, -1, Kind::Value, 0, 75},
+    {"f_env", "Env Depth", 77, -1, Kind::Bipolar, 64, 77},
+    {"f_decay", "F.Decay", 71, -1, Kind::Value, 64, 71},
     // SOUND: AMP
-    {"a_attack", "Attack", 79, -1, Kind::Value, 0},
-    {"a_decay", "Decay", 81, -1, Kind::Value, 64},
-    {"a_pan", "Pan", 90, -1, Kind::Bipolar, 64},
-    {"a_volume", "Amp Vol", 89, -1, Kind::Value, 100},
+    {"a_attack", "Attack", 79, -1, Kind::Value, 0, 78},
+    {"a_decay", "Decay", 81, -1, Kind::Value, 64, 80},
+    {"a_pan", "Pan", 90, -1, Kind::Bipolar, 64, 10},
+    {"a_volume", "Amp Vol", 89, -1, Kind::Value, 100, 7},
     // SOUND: SRC
-    {"s_tune", "Tune", 16, -1, Kind::Bipolar, 64},
-    {"s_start", "Start", 20, -1, Kind::Value, 0},
-    {"s_length", "Length", 21, -1, Kind::Value, 127},
-    {"s_level", "Level", 23, -1, Kind::Value, 100},
+    {"s_tune", "Tune", 16, -1, Kind::Bipolar, 64, 16},
+    {"s_start", "Start", 20, -1, Kind::Value, 0, 20},
+    {"s_length", "Length", 21, -1, Kind::Value, 127, 21},
+    {"s_level", "Level", 23, -1, Kind::Value, 100, 23},
     // SOUND: FX sends and drive
-    {"x_delay", "Delay", 84, -1, Kind::Value, 0},
-    {"x_reverb", "Reverb", 85, -1, Kind::Value, 0},
-    {"x_chorus", "Chorus", 12, -1, Kind::Value, 0},
-    {"x_drive", "Drive", 57, -1, Kind::Value, 0},
+    {"x_delay", "Delay", 84, -1, Kind::Value, 0, 82},
+    {"x_reverb", "Reverb", 85, -1, Kind::Value, 0, 83},
+    {"x_chorus", "Chorus", 12, -1, Kind::Value, 0, -1},
+    {"x_drive", "Drive", 57, -1, Kind::Value, 0, 81},
     // LFO 1 and 2
-    {"l1_speed", "LFO1 Spd", 102, 58, Kind::HiRes, 8192},
-    {"l1_depth", "LFO1 Dep", 109, 59, Kind::HiRes, 8192},
-    {"l1_dest", "LFO1 Dst", 105, -1, Kind::Dest, 0},
-    {"l1_wave", "LFO1 Wav", 106, -1, Kind::Wave, 0},
-    {"l2_speed", "LFO2 Spd", 112, 60, Kind::HiRes, 8192},
-    {"l2_depth", "LFO2 Dep", 119, 61, Kind::HiRes, 8192},
-    {"l2_dest", "LFO2 Dst", 115, -1, Kind::Dest, 0},
-    {"l2_wave", "LFO2 Wav", 116, -1, Kind::Wave, 0},
+    {"l1_speed", "LFO1 Spd", 102, 58, Kind::HiRes, 8192, 102},
+    {"l1_depth", "LFO1 Dep", 109, 59, Kind::HiRes, 8192, 109},
+    {"l1_dest", "LFO1 Dst", 105, -1, Kind::Dest, 0, 105},
+    {"l1_wave", "LFO1 Wav", 106, -1, Kind::Wave, 0, 106},
+    {"l2_speed", "LFO2 Spd", 112, 60, Kind::HiRes, 8192, 112},
+    {"l2_depth", "LFO2 Dep", 119, 61, Kind::HiRes, 8192, 119},
+    {"l2_dest", "LFO2 Dst", 115, -1, Kind::Dest, 0, 115},
+    {"l2_wave", "LFO2 Wav", 116, -1, Kind::Wave, 0, 116},
     // LFO 3 (added 2026-11-25; its parameters come after Read, see kLegacyCount)
-    {"l3_speed", "LFO3 Spd", 78, 62, Kind::HiRes, 8192},
-    {"l3_depth", "LFO3 Dep", 86, 63, Kind::HiRes, 8192},
-    {"l3_dest", "LFO3 Dst", 28, -1, Kind::Dest, 0},
-    {"l3_wave", "LFO3 Wav", 29, -1, Kind::Wave, 0},
+    {"l3_speed", "LFO3 Spd", 78, 62, Kind::HiRes, 8192, -1},
+    {"l3_depth", "LFO3 Dep", 86, 63, Kind::HiRes, 8192, -1},
+    {"l3_dest", "LFO3 Dst", 28, -1, Kind::Dest, 0, -1},
+    {"l3_wave", "LFO3 Wav", 29, -1, Kind::Wave, 0, -1},
 };
 constexpr int kCount = (int) (sizeof kDefs / sizeof kDefs[0]);
 // The first kLegacyCount controls' parameters follow Transpose directly; the later ones were
@@ -98,6 +105,20 @@ constexpr uint8_t kDestCodes[] = {
 constexpr int kDestCount = (int) (sizeof kDestCodes / sizeof kDestCodes[0]);
 static_assert(sizeof kDestNames / sizeof kDestNames[0] == kDestCount, "one name per destination");
 
+// The same destinations on the first Digitakt (the codes its LFO1/LFO2 DEST encoders send; names
+// from Performer's DigitaktOb.kt, checked against the DT1 screen). -1: a Digitakt (1) has no such
+// destination (it is not sent; the knob shows "n/a"). Its LFO2 can also aim at LFO1 (codes 1-8):
+// not offered, as on the Digitakt II.
+constexpr int8_t kDestCodes1[] = {
+    0,
+    17, 18, -1, 20, 21, 22, 23, 24,
+    -1, 26, 27, 28, 35, 29, 30, 31, 32, -1,
+    33, 34, -1, -1,
+    38, 39, 40, -1, -1, 42, 43, -1, 44, 45,
+    19, 36, 37, 41, -1,
+};
+static_assert(sizeof kDestCodes1 == (size_t) kDestCount, "one DT1 code per destination");
+
 constexpr const char* kWaveNames[] = {"Tri", "Sine", "Square", "Saw", "Exp", "Ramp", "Random"};
 constexpr int kWaveCount = 7;
 
@@ -113,23 +134,44 @@ inline int maxValue(const Def& d)
     }
 }
 
-// The CC value(s) for a parameter value: msb (and lsb for HiRes, else -1).
-inline void toCC(const Def& d, int v, int& msb, int& lsb)
+// The control's CC numbers on this Digitakt (an unknown one counts as a Digitakt II).
+// -1: none (no such control; no LSB).
+inline int ccOf(const Def& d, Device dev) { return dev == kDigitakt1 ? d.cc1 : d.cc; }
+inline int lsbOf(const Def& d, Device dev) { return dev == kDigitakt1 ? -1 : d.lsb; }
+
+inline int destCode(int choice, Device dev)
+{
+    const int i = choice < 0 ? 0 : choice >= kDestCount ? kDestCount - 1 : choice;
+    return dev == kDigitakt1 ? kDestCodes1[i] : kDestCodes[i];
+}
+
+// Does this Digitakt have the control at this value? (No: nothing is sent, the knob shows "n/a".)
+inline bool available(const Def& d, int v, Device dev)
+{
+    return ccOf(d, dev) >= 0 && (d.kind != Kind::Dest || destCode(v, dev) >= 0);
+}
+
+// The CC value(s) for a parameter value: msb (and lsb for HiRes on a Digitakt II, else -1).
+// False: this Digitakt has no such control or destination (nothing to send).
+inline bool toCC(const Def& d, int v, int& msb, int& lsb, Device dev = kDigitakt2)
 {
     lsb = -1;
+    if (!available(d, v, dev)) return false;
     switch (d.kind)
     {
-        case Kind::HiRes: msb = (v >> 7) & 127; lsb = v & 127; break;
+        case Kind::HiRes: msb = (v >> 7) & 127; if (lsbOf(d, dev) >= 0) lsb = v & 127; break;
         case Kind::Switch: msb = v ? 127 : 0; break;
-        case Kind::Dest: msb = kDestCodes[v < 0 ? 0 : v >= kDestCount ? kDestCount - 1 : v]; break;
+        case Kind::Dest: msb = destCode(v, dev); break;
         default: msb = v & 127;
     }
+    return true;
 }
 
 // A CC from the Digitakt into a parameter value, given the current one. False: not this control.
-inline bool fromCC(const Def& d, int ccNum, int value, int current, int& out)
+inline bool fromCC(const Def& d, int ccNum, int value, int current, int& out, Device dev = kDigitakt2)
 {
-    if (ccNum == d.cc)
+    const int cc = ccOf(d, dev), lsb = lsbOf(d, dev);
+    if (cc >= 0 && ccNum == cc)
     {
         switch (d.kind)
         {
@@ -137,13 +179,13 @@ inline bool fromCC(const Def& d, int ccNum, int value, int current, int& out)
             case Kind::Switch: out = value >= 64 ? 1 : 0; return true;
             case Kind::Dest:
                 for (int i = 0; i < kDestCount; ++i)
-                    if (kDestCodes[i] == value) { out = i; return true; }
+                    if (destCode(i, dev) == value) { out = i; return true; }
                 return false;
             case Kind::Wave: if (value >= kWaveCount) return false; out = value; return true;
             default: out = value; return true;
         }
     }
-    if (d.kind == Kind::HiRes && ccNum == d.lsb)
+    if (d.kind == Kind::HiRes && lsb >= 0 && ccNum == lsb)
     {
         out = (current & ~127) | value;
         return true;
@@ -166,16 +208,18 @@ public:
     }
 
     // Once per block: values = the parameters now. Sink: bool cc(ch, cc, value).
+    // dev: the Digitakt on the port (kNoDevice: none found yet, nothing goes out).
     template <class Sink>
-    void process(const int* values, int channel, int frames, Sink& sink)
+    void process(const int* values, int channel, int frames, Sink& sink, Device dev = kDigitakt2)
     {
         now_ += frames;
-        if (channel != channel_)
+        if (channel != channel_ || dev != dev_)
         {
             channel_ = channel;
+            dev_ = dev;
             takeBaseline(values);   // a new target keeps its sound; turns from now on go out at once
         }
-        if (quiet_ > 0 || channel < 0)
+        if (quiet_ > 0 || channel < 0 || dev == kNoDevice)
         {
             quiet_ = quiet_ > frames ? quiet_ - frames : 0;
             for (int i = 0; i < kCount; ++i) baseline_[i] = values[i];
@@ -185,9 +229,13 @@ public:
         {
             if (values[i] == baseline_[i] || now_ - lastSent_[i] < kMinFrames) continue;
             int msb, lsb;
-            toCC(kDefs[i], values[i], msb, lsb);
-            bool ok = sink.cc(channel, kDefs[i].cc, msb);
-            if (lsb >= 0) ok = sink.cc(channel, kDefs[i].lsb, lsb) && ok;
+            if (!toCC(kDefs[i], values[i], msb, lsb, dev))
+            {
+                baseline_[i] = values[i];   // not on this Digitakt: nothing to send
+                continue;
+            }
+            bool ok = sink.cc(channel, ccOf(kDefs[i], dev), msb);
+            if (lsb >= 0) ok = sink.cc(channel, lsbOf(kDefs[i], dev), lsb) && ok;
             if (!ok) continue;   // the ring was full: try again next block
             baseline_[i] = values[i];
             lastSent_[i] = now_;
@@ -196,12 +244,12 @@ public:
 
     // A CC the Digitakt sent on this instance's channel. Returns the parameter index it sets
     // and its new value in `value`, or -1 (not ours, or inside the echo guard).
-    int inbound(int ccNum, int ccValue, const int* values, int& value)
+    int inbound(int ccNum, int ccValue, const int* values, int& value, Device dev = kDigitakt2)
     {
         for (int i = 0; i < kCount; ++i)
         {
             int v;
-            if (!fromCC(kDefs[i], ccNum, ccValue, values[i], v)) continue;
+            if (!fromCC(kDefs[i], ccNum, ccValue, values[i], v, dev)) continue;
             if (now_ - lastSent_[i] < kGuardFrames) return -1;
             baseline_[i] = v;
             value = v;
@@ -221,6 +269,7 @@ private:
     int64_t now_ = 1 << 20;   // (so the guard and rate limit start open)
     int quiet_ = kQuietFrames;
     int channel_ = -2;
+    Device dev_ = kDigitakt2;
 };
 
 } // namespace dtb::cc
