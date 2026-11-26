@@ -222,11 +222,13 @@ def main():
             for i, (caption, s) in enumerate(BUSES):
                 on, off = captioned("bus_" + caption.lower(), BUS_W, PAD_H, caption, accent)
                 comps.append(button("Bus " + caption, first + s, on, off, "%d %d %d %d" %
-                                    (PAD_X + i * (BUS_W + GAP), BUS_Y, BUS_W, PAD_H),
-                                    dt2_only if s in (17, 18, 19, 20) else None))
-                if s == 20:   # a first Digitakt has no returns: its INPUT sits right after MAIN
-                    comps.append(button("Bus INPUT DT1", first + s, on, off, "%d %d %d %d" %
-                                        (PAD_X + BUS_W + GAP, BUS_Y, BUS_W, PAD_H), dt1_only))
+                                    (PAD_X + i * (BUS_W + GAP), BUS_Y, BUS_W, PAD_H), dt2_only))
+                if s in (0, 20):
+                    # A first Digitakt has no pads 9-16 and no returns: MAIN and INPUT move up into
+                    # pads 9-16's row, side by side (a second button on the same parameter each).
+                    comps.append(button("Bus %s DT1" % caption, first + s, on, off, "%d %d %d %d" %
+                                        (PAD_X + (1 if s else 0) * (BUS_W + GAP), PAD_Y + PAD_H + GAP, BUS_W, PAD_H),
+                                        dt1_only))
             for i, (caption, pname) in enumerate((("READ", "Read"),)):
                 on, off = captioned("sw_" + caption.lower(), SWITCH_W, PAD_H, caption, SWITCH_GREY)
                 comps.append(button("Switch " + caption, index[pname], on, off, "%d %d %d %d" %
