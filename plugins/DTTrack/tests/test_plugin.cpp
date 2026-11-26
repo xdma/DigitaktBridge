@@ -60,10 +60,10 @@ void clearAutomate() { for (auto& a : g_automate) a.store(0); }
 
 constexpr int kBlock = 128;
 constexpr int kFirstCc = 4;   // Volume, Source, Extra, Transpose, then cc_params.h's table
-constexpr int kLegacyCc = 25;   // controls right after Transpose; the rest (LFO3) after Read
-constexpr int kStatusIdx = kFirstCc + kLegacyCc;   // 29
-constexpr int kFirstLfo3 = kStatusIdx + 3;          // after Status, Sample, Read: 32
-constexpr int kFirstFrame = kFirstLfo3 + 4;          // SrcView, FltView, FEnvView, Lfo1View..Lfo3View: 36..41
+constexpr int kLegacyCc = 24;   // controls right after Transpose; the rest (LFO3) after Read
+constexpr int kStatusIdx = kFirstCc + kLegacyCc;   // 28
+constexpr int kFirstLfo3 = kStatusIdx + 3;          // after Status, Sample, Read: 31
+constexpr int kFirstFrame = kFirstLfo3 + 4;          // SrcView, FltView, FEnvView, Lfo1View..Lfo3View: 35..40
 
 struct Plug
 {
@@ -126,8 +126,8 @@ std::string paramName(AEffect* e, int index)
     return name;
 }
 
-// A saved state with only the first `keep` parameters: 32 = before LFO3, 42 = before the source set.
-std::vector<uint8_t> oldChunk(const std::vector<uint8_t>& full, int keep = 32)
+// A saved state with only the first `keep` parameters: 31 = before LFO3, 41 = before the source set.
+std::vector<uint8_t> oldChunk(const std::vector<uint8_t>& full, int keep = 31)
 {
     std::vector<uint8_t> out(full.begin(), full.begin() + 12);
     size_t pos = 12;
@@ -143,8 +143,8 @@ std::vector<uint8_t> oldChunk(const std::vector<uint8_t>& full, int keep = 32)
     return out;
 }
 
-// ---- the source set (42..62) and the MIDI choice (63)
-constexpr int kSrc = 42, kMidiIdx = 63, kNumSrc = 21;
+// ---- the source set (41..61) and the MIDI choice (62)
+constexpr int kSrc = 41, kMidiIdx = 62, kNumSrc = 21;
 
 uint32_t maskOf(AEffect* e)
 {
@@ -175,7 +175,7 @@ void testSourceSet()
                      paramName(p.e, kSrc + 20) == "Src Input" && paramName(p.e, kMidiIdx) == "MIDI";
         bool autom = p.e->dispatcher(p.e, effCanBeAutomated, kMidiIdx, 0, nullptr, 0) == 1;
         for (int s = 0; s < kNumSrc; ++s) autom &= p.e->dispatcher(p.e, effCanBeAutomated, kSrc + s, 0, nullptr, 0) == 0;
-        check(names && autom && maskOf(p.e) == 1u << 1, "new_params: Src Main..Src Input, MIDI at 42..63; default {Track 1}");
+        check(names && autom && maskOf(p.e) == 1u << 1, "new_params: Src Main..Src Input, MIDI at 41..62; default {Track 1}");
     }
     {
         // Old projects: Source is the set.
@@ -183,15 +183,15 @@ void testSourceSet()
         a.setPlain(1, 3, 20);
         const std::vector<uint8_t> full = saveChunk(a);
         Plug b, c;
-        loadChunk(b, oldChunk(full, 42));
-        loadChunk(c, oldChunk(full, 32));
+        loadChunk(b, oldChunk(full, 41));
+        loadChunk(c, oldChunk(full, 31));
         b.process(400);
         c.process(400);
         check(maskOf(b.e) == 1u << 3 && maskOf(c.e) == 1u << 3, "old_chunk_track3: Source = Track 3 loads as {Track 3}");
         Plug m;
         m.setPlain(1, 0, 20);
         Plug d;
-        loadChunk(d, oldChunk(saveChunk(m), 42));
+        loadChunk(d, oldChunk(saveChunk(m), 41));
         d.process(10);
         check(maskOf(d.e) == 1u, "old_chunk_main: Source = Main loads as {Main}");
     }
@@ -303,7 +303,7 @@ void testSourceSet()
         setSrc(p, 4, false);
         p.process(10);
         check(dtb::midi::g_requests == before, "no_read_on_midi_change: MIDI sweep and pads read no names");
-        p.setPlain(31, 1, 1);
+        p.setPlain(30, 1, 1);   // Read
         p.process(2);
         check(dtb::midi::g_requests == before + 1, "no_read_on_midi_change: Read still reads");
     }
@@ -351,7 +351,7 @@ void testSourceSet()
         slot->othersMask.store(0);
         p.process(2);
         p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
-        check(std::string(text) == "Connected" && g_automate[kStatusIdx] >= 1, "status_warns: gone when the other stops");
+        check(std::string(text) == "Connected: Digitakt II" && g_automate[kStatusIdx] >= 1, "status_warns: gone when the other stops");
         setSrc(p, 1, false);
         p.process(2);
         p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
@@ -361,6 +361,35 @@ void testSourceSet()
         p.process(2);
         p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx + 1, 0, text, 0);
         check(std::string(text) == "MIDI off: several tracks", "sample_line: Auto with two tracks says why");
+
+        // A first Digitakt on the port (device.h).
+        dtb::testSetDevice(dtb::kDigitakt1);
+        p.process(2);
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
+        check(std::string(text) == "Connected: Digitakt 1", "dt1_status: names the first Digitakt");
+        p.e->dispatcher(p.e, effGetParamDisplay, ccIndex("x_chorus"), 0, text, 0);
+        check(std::string(text) == "n/a", "dt1_display: Chorus is n/a on a DT1");
+        p.e->dispatcher(p.e, effGetParamDisplay, ccIndex("l3_speed"), 0, text, 0);
+        check(std::string(text) == "n/a", "dt1_display: LFO3 is n/a on a DT1");
+        p.e->dispatcher(p.e, effGetParamDisplay, ccIndex("a_attack"), 0, text, 0);
+        check(std::string(text) != "n/a", "dt1_display: Attack is there");
+        setSrc(p, 9, true);
+        p.process(2);
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
+        check(std::string(text) == "Track 9: not on Digitakt 1", "dt1_status: Track 9 is not on a DT1");
+        setSrc(p, 9, false);
+        setMidi(p, 10);   // Track 9
+        p.process(2);
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx + 1, 0, text, 0);
+        check(std::string(text) == "T9: unsupported on Digitakt 1", "dt1_sample_line: MIDI Track 9 is unsupported");
+        setMidi(p, 13);   // Track 12
+        clearAutomate();
+        p.process(2);
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx + 1, 0, text, 0);
+        check(std::string(text) == "T12: unsupported on Digitakt 1" && g_automate[kStatusIdx + 1] >= 1,
+              "dt1_sample_line: switching to Track 12 tells the MPC the new text");
+        setMidi(p, 0);
+        dtb::testSetDevice(dtb::kDigitakt2);
         slot->othersMask.store(0);
         dtb::testSetState(dtb::kStopped);
     }
@@ -370,15 +399,44 @@ void testSourceSet()
 
 int main()
 {
+    {
+        Plug p;
+        bool none = true;
+        for (int i = 0; i < p.e->numParams; ++i) none &= paramName(p.e, i) != "Mute";
+        check(none, "no_mute: no Mute parameter");
+    }
+    {
+        constexpr int kModelIdx = 63;
+        Plug p;
+        check(paramName(p.e, kModelIdx) == "Model" && p.e->dispatcher(p.e, effCanBeAutomated, kModelIdx, 0, nullptr, 0) == 0,
+              "model: a hidden parameter, not automatable");
+        dtb::testSetDevice(dtb::kDigitakt1);
+        clearAutomate();
+        p.process(2);
+        char text[64] = "";
+        p.e->dispatcher(p.e, effGetParamDisplay, kModelIdx, 0, text, 0);
+        check(p.e->getParameter(p.e, kModelIdx) == 1.0f && g_automate[kModelIdx] >= 1 && std::string(text) == "Not supported on Digitakt 1",
+              "model: 1 on a DT1, the host is told, the note names the device");
+        dtb::testSetDevice(dtb::kDigitakt2);
+        p.process(2);
+        check(p.e->getParameter(p.e, kModelIdx) == 0.0f, "model: 0 on a Digitakt II");
+        dtb::testSetDevice(dtb::kDigitakt1);
+        p.process(2);
+        dtb::testSetDevice(dtb::kNoDevice);
+        p.process(2);
+        check(p.e->getParameter(p.e, kModelIdx) == 0.0f, "model: 0 while no Digitakt is known");
+        dtb::testSetDevice(dtb::kDigitakt2);
+    }
+
     const int freq = ccIndex("f_freq");
     dtb::midi::Port* qPort = nullptr;   // the port of instance q below, read after q is gone
     {
         Plug p;
-        check(paramName(p.e, 31) == "Read" && paramName(p.e, 28) == "LFO2 Wav" && paramName(p.e, 29) == "Status",
-              "old_indices_kept: parameters 0..31 keep their places");
-        check(paramName(p.e, 32) == "LFO3 Spd" && paramName(p.e, 33) == "LFO3 Dep" && paramName(p.e, 34) == "LFO3 Dst" &&
-                  paramName(p.e, 35) == "LFO3 Wav",
-              "old_indices_kept: LFO3 is parameters 32..35");
+        check(paramName(p.e, 30) == "Read" && paramName(p.e, 27) == "LFO2 Wav" && paramName(p.e, 28) == "Status",
+              "indices: Status 28, Read 30");
+        check(paramName(p.e, 31) == "LFO3 Spd" && paramName(p.e, 32) == "LFO3 Dep" && paramName(p.e, 33) == "LFO3 Dst" &&
+                  paramName(p.e, 34) == "LFO3 Wav",
+              "indices: LFO3 is parameters 31..34");
     }
     {
         // A project saved before LFO3 existed: loads intact, LFO3 at defaults, nothing sent.
@@ -395,7 +453,7 @@ int main()
         b.process(400);
         check(std::fabs(b.e->getParameter(b.e, freq) * 127 - 30) < 0.5f && std::fabs(b.e->getParameter(b.e, 1) * 20 - 3) < 0.5f,
               "old_state_loads: Freq and Source intact");
-        check(std::fabs(b.e->getParameter(b.e, 33) - 0.5f) < 0.001f && b.e->getParameter(b.e, 34) == 0.0f,
+        check(std::fabs(b.e->getParameter(b.e, 32) - 0.5f) < 0.001f && b.e->getParameter(b.e, 33) == 0.0f,
               "old_state_loads: LFO3 at defaults");
         check(b.sent().empty(), "old_state_loads: nothing sent");
     }
@@ -412,7 +470,7 @@ int main()
             blank &= std::string(text) == " ";
             named &= p.e->dispatcher(p.e, effCanBeAutomated, kFirstFrame + i, 0, nullptr, 0) == 0;
         }
-        check(named, "frame params: SrcView..Lfo3View at 36..41, not automatable");
+        check(named, "frame params: SrcView..Lfo3View at 35..40, not automatable");
         check(blank, "frame_text_blank: frame params show no text");
         // The pictures are gone: the frame parameters stay as inert placeholders.
         p.process(400);

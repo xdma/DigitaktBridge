@@ -39,12 +39,28 @@ int main()
     s = compute(kStreaming, true, 2, bit(3), bit(0));
     check(s.msg == kAlsoInMain && text(s) == "Track 3 also in a Main DT", "dup_main_elsewhere");
     s = compute(kStreaming, true, 2, bit(3), bit(4));
-    check(s.msg == kConnected && text(s) == "Connected", "no_dup: different tracks");
+    check(s.msg == kConnected && text(s) == "Connected: Digitakt II", "no_dup: different tracks");
     s = compute(kStreaming, true, -1, bit(20), bit(0));
     check(s.msg == kConnected, "input_not_in_main: Input on one, Main on another is no double");
     check(compute(kStreaming, true, -1, 0, 0).msg == kNoSource && text(Status{kNoSource, 0}) == "No source on", "no_source");
     check(compute(kStreaming, false, 2, bit(3), 0).msg == kNoMidiPort, "no_midi_port: a MIDI track but no port");
     check(compute(kStreaming, false, -1, bit(3) | bit(4), 0).msg == kConnected, "no_midi_port: no MIDI track, no complaint");
+    {
+        using dtb::kDigitakt1;
+        Status d = compute(kStreaming, true, 0, bit(1), 0, kDigitakt1);
+        check(d.msg == kConnectedDt1 && text(d) == "Connected: Digitakt 1", "dt1: connected names the Digitakt");
+        d = compute(kStreaming, true, -1, bit(1) | bit(9), 0, kDigitakt1);
+        check(d.msg == kNotOnDt1 && text(d) == "Track 9: not on Digitakt 1", "dt1: Track 9 is not on a DT1");
+        d = compute(kStreaming, true, -1, bit(18), 0, kDigitakt1);
+        check(d.msg == kNotOnDt1 && text(d) == "Reverb: not on Digitakt 1", "dt1: no FX returns on a DT1");
+        check(compute(kStreaming, true, -1, bit(0), 0, kDigitakt1).msg == kConnectedDt1 &&
+                  compute(kStreaming, true, -1, bit(20), 0, kDigitakt1).msg == kConnectedDt1,
+              "dt1: Main and Input are there");
+        check(sampleLine(10, bit(1), -1, nullptr, kDigitakt1) == "T9: unsupported on Digitakt 1" &&
+                  sampleLine(17, 0, -1, nullptr, kDigitakt1) == "T16: unsupported on Digitakt 1" &&
+                  fits(sampleLine(17, 0, -1, nullptr, kDigitakt1)),
+              "dt1: MIDI to Track 9-16 is off, and says it is unsupported");
+    }
     check(compute(1, true, 0, bit(1), bit(1)).msg == kSearching, "not_streaming: no warnings while searching");
     bool round = true;
     for (int m = 0; m < kNumMsg; ++m)

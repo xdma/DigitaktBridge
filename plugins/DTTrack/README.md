@@ -1,24 +1,24 @@
 # DT Track
 
-Plays one Digitakt II track live on an MPC track, over USB (Overbridge), so each Digitakt track can get its own
-MPC effects. You can also play that track from the MPC (pads, keyboard, sequencer) and shape it with the Q-Links.
+Plays one Digitakt track live on an MPC track, over USB (Overbridge), so each Digitakt track can get its own
+MPC effects. Works with a Digitakt II and with the first Digitakt (see "First Digitakt" below). You can also play that track from the MPC (pads, keyboard, sequencer) and shape it with the Q-Links.
 Prototype.
 
 ## Use
 
-1. Digitakt II: USB CONFIG = Overbridge, USB cable into the MPC's rear USB-A port.
+1. Digitakt (II or the first one, OS 1.53+): USB CONFIG = Overbridge, USB cable into the MPC's rear USB-A port.
 2. MPC (MPC OS 3.10.1+): Preferences → Enhancements (Beta) → Enable Enhancements and External Plugin Support.
 3. Put DT Track on a plugin track (External Plugins). On MAIN tap the sources it plays. Add MPC effects after it.
 4. One instance per Digitakt track you want. They share one USB connection.
 
-### Digitakt II settings for MIDI
+### Digitakt settings for MIDI
 
 DT Track talks to the Digitakt's USB MIDI port directly (no MPC MIDI routing needed). On the Digitakt,
 SETTINGS → MIDI CONFIG:
 
 | Menu | Setting | Why |
 | --- | --- | --- |
-| CHANNELS | Track N on channel N (1–16) | DT Track sends to the track's own channel |
+| CHANNELS | Track N on channel N (1–16; 1–8 on a first Digitakt) | DT Track sends to the track's own channel |
 | PORT CONFIG → INPUT FROM | USB or MIDI+USB | notes and CCs arrive over USB |
 | PORT CONFIG → RECEIVE NOTES, RECEIVE CC/NRPN | ON | |
 | PORT CONFIG → OUTPUT TO | USB or MIDI+USB | so DT Track's knobs follow the Digitakt's encoders |
@@ -26,6 +26,24 @@ SETTINGS → MIDI CONFIG:
 | PORT CONFIG → ENCODER DEST | INT+EXT | |
 | PORT CONFIG → OUTPUT CH | TRK CH | so an encoder's CC says which track it belongs to |
 | PORT CONFIG → TRIG KEY DEST | INT | trig keys must not come back as notes |
+
+### First Digitakt
+
+DT Track finds whichever Digitakt is on the USB port; the status line says which ("Connected: Digitakt 1").
+What a first Digitakt changes:
+
+- 8 audio tracks, and its Overbridge track outputs are mono (pre-pan): DT Track plays each on both sides. It has
+  no Delay, Reverb or Chorus outputs.
+- The screen follows: pads 9-16 and DELAY, REVERB, CHORUS disappear, MAIN and INPUT move up next to each other
+  under pads 1-8; the FX page has no Chorus knob; the LFO3 page (its tab cannot be hidden) reads "Not supported on
+  Digitakt 1". MIDI Track 9-16 cannot be hidden from the MIDI list: picking one sends nothing and the second line
+  reads "T9: unsupported on Digitakt 1".
+- The knobs send the first Digitakt's own CC numbers (they differ for AMP and the FX sends). LFO destinations it
+  does not have (Bank, Filter Type, Env Reset, Base-Width routing, Key Tracking, Amp Sustain and Release, Chorus
+  Send, Overdrive routing) send nothing: the Digitakt keeps the destination it had.
+- LFO Speed and Depth go out at 128 steps (the first Digitakt sends no fine CC for them, so DT Track sends it the
+  coarse value only).
+- One Digitakt at a time: with both plugged in, the audio and the MIDI may each pick a different one.
 
 ## Pages
 
@@ -38,12 +56,11 @@ Q-Links turn the four knobs at the bottom of the page.
 | Control | What it does |
 | --- | --- |
 | Pads 1–16, MAIN, DELAY, REVERB, CHORUS, INPUT | The sources: any set of the Digitakt's Overbridge pairs, summed. Tap to turn one on or off (touch only: not on Q-Links, not automated). MAIN holds every track already, so it is exclusive: MAIN on turns the others off, any other on turns MAIN off |
-| MUTE | Mutes the MIDI track in the Digitakt itself (CC 94) |
 | READ | Reads the sample names from the Digitakt again (press it after changing a sample or kit there) |
 | Volume | Output gain, dB (the sum is not scaled: Volume sets the level) |
 | Extra | Safety latency on top of the automatic minimum, ms (default 4). Raise it if you hear clicks. All instances use the largest Extra any of them has |
 | Transpose | Semitones added to notes from the MPC track. Note 60 plays the sample at its own pitch |
-| MIDI | Which Digitakt track the notes, Transpose, the knobs' CCs and MUTE go to. Auto: the one track that is on (with two or more tracks on, none). Off: none. Track 1–16: that track, whatever is on |
+| MIDI | Which Digitakt track the notes, Transpose, and the knobs' CCs go to. Auto: the one track that is on (with two or more tracks on, none). Off: none. Track 1–16: that track, whatever is on |
 
 At the top, two lines of text. The first: whether the Digitakt is connected, "No source on", or a warning that
 another DT Track plays a source of this one too ("Track 5 also on another DT", "Main doubles Track 3", "Track 3
@@ -78,7 +95,7 @@ depends on the filter type and the machine (for example Feedback on the comb fil
   Off, or Auto with no track or several tracks on) no MIDI goes out.
 - A control sends its CC only when you turn it (or MPC automation moves it). Loading a project, a preset or a
   program, or changing the sources or the MIDI track, sends nothing: the Digitakt keeps its sound until you touch a control.
-- Without a MIDI track (MIDI Off, or Auto with no track or several tracks on) MUTE and the SOUND and LFO knobs
+- Without a MIDI track (MIDI Off, or Auto with no track or several tracks on) the SOUND and LFO knobs
   still move on screen but send nothing; the second text line says "MIDI off". Pick a track with MIDI to use them.
 - DT Track cannot read the Digitakt's current settings, so a control may jump the first time you turn it.
 - Turning the Digitakt's own encoders moves DT Track's controls to match.
@@ -96,7 +113,7 @@ depends on the filter type and the machine (for example Feedback on the comb fil
 - Instances share one read timeline so they stay sample-aligned. Checked on the Mac only. Known weak spot: an
   instance added while it runs earlier in the host cycle than the ones already playing may stay one block
   (about 3 ms) behind; re-adding it fixes it. Only matters when summing correlated sources (Main plus a track).
-- Not done: sending audio to the Digitakt, other Overbridge devices.
+- Not done: sending audio to the Digitakt, Overbridge devices other than the Digitakt II and the first Digitakt.
 
 On the MPC, `/tmp/dttrack-status.txt` (audio) and `/tmp/dttrack-midi.txt` (MIDI, sample names) show what is going on.
 

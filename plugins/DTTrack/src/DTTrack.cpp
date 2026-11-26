@@ -1,4 +1,6 @@
-// DT Track - one Digitakt II track, live over USB (Overbridge), on an MPC track.
+// DT Track - one Digitakt track, live over USB (Overbridge), on an MPC track.
+// Works with a Digitakt II and with the first Digitakt (device.h: 8 mono tracks, no FX returns,
+// other CC numbers; the bridge and cc_params.h hide the differences).
 //
 // Put one instance on a plugin track for each Digitakt track you want, pick the
 // Source, and add any MPC insert effects after it. All instances share one USB
@@ -16,7 +18,7 @@
 //   Source   which Overbridge pair to play: Main, Track 1-16, Delay, Reverb, Chorus, Input.
 //   Extra    safety latency on top of the automatic minimum (ms). Raise it if you hear clicks.
 //   Transpose  semitones added to notes from the MPC track (60 = the sample's own pitch).
-//   Mute, SOUND and LFO controls (cc_params.h): sent to the Digitakt track as CCs when turned,
+//   SOUND and LFO controls (cc_params.h): sent to the Digitakt track as CCs when turned,
 //            never on load; turning the Digitakt's own encoders moves them too.
 //
 // Starts, resyncs and Source changes fade or crossfade over 5 ms (reader.h).
@@ -58,6 +60,7 @@ enum ParamIndex
     kFirstSrc = kAfterFrames,       // the source set: one on/off per Overbridge pair (source_set.h), touch only
     kAfterSrc = kFirstSrc + dtb::kNumSources,
     kMidi = kAfterSrc,              // which Digitakt track MIDI goes to: Auto, Off, Track 1-16
+    kModel,                         // display only: 1 with a first Digitakt (the skin hides what it lacks), else 0
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -116,12 +119,13 @@ public:
             for (int i = 1; i <= 16; ++i) midi.push_back("Track " + std::to_string(i));
             addParam(mpc::choiceParam("midi", "MIDI", midi, 0));
         }
+        addParam(displayParam("model", "Model", 1));   // an int, not a choice: the skin shows its text as is
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
 
-        static_assert(kStatus == 29 && kRead == 31 && kFirstLfo3 == 32, "parameter order is append-only");
-        static_assert(kFirstFrame == 36 && kFirstSrc == 42 && kMidi == 63, "parameter order is append-only");
+        static_assert(kStatus == 28 && kRead == 30 && kFirstLfo3 == 31, "the skin and tests know these indices");
+        static_assert(kFirstFrame == 35 && kFirstSrc == 41 && kMidi == 62 && kModel == 63, "the skin and tests know these indices");
         static_assert(dtb::kNumSources == dtb::sources::kNumSources, "one toggle per Overbridge pair");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
         addProgram("Main", {0, 0, kDefaultExtraMs, 0});
@@ -157,7 +161,7 @@ public:
         ccValues(v);
         sender_.rebaseline(v);
         for (bool& p : notifyPending_) p = false;
-        shownStatus_ = shownSample_ = -1;   // tell the MPC both lines again ...
+        shownStatus_ = shownSample_ = shownModel_ = -1;   // tell the MPC both lines (and Model) again ...
         displayHold_ = kLoadHoldFrames;     // ... and once more after the MPC's load hold
     }
 
@@ -183,9 +187,15 @@ public:
     {
         // The text lines say what is true now, whatever value a saved state or the host put
         // there (the value only tells the MPC to ask again).
+        const dtb::Device dev = dtb::device();
         if (index == kStatus)
         {
-            out = dtb::status::text(statusNow(playedMask(), currentMidiTrack()));
+            out = dtb::status::text(statusNow(playedMask(), currentMidiTrack(), dev));
+            return true;
+        }
+        if (index == kModel)   // shown by the skin only on a first Digitakt, where LFO3's knobs would be
+        {
+            out = std::string("Not supported on ") + dtb::deviceName(dev);
             return true;
         }
         if (index >= kFirstFrame && index < kAfterFrames)   // a retired frame parameter: no text
@@ -195,7 +205,7 @@ public:
         }
         if (index == kSample)
         {
-            out = sampleText(getInt(kMidi), playedMask(), currentMidiTrack());
+            out = sampleText(getInt(kMidi), playedMask(), currentMidiTrack(), dev);
             return true;
         }
         const int control = controlOf(index);
@@ -203,6 +213,11 @@ public:
         const dtb::cc::Def& d = dtb::cc::kDefs[control];
         char buf[16];
         const int v = (int) std::lround(plain);
+        if (!dtb::cc::available(d, v, dev))   // e.g. Chorus or LFO3 on a first Digitakt: nothing is sent
+        {
+            out = "n/a";
+            return true;
+        }
         if (d.kind == dtb::cc::Kind::Bipolar) std::snprintf(buf, sizeof buf, "%d", v - 64);
         else if (d.kind == dtb::cc::Kind::HiRes) std::snprintf(buf, sizeof buf, "%.1f", (v - 8192) / 128.0);
         else return false;
@@ -220,7 +235,9 @@ public:
         // time it lands, and would race with the rule being applied); the next tap makes them consistent.
         const uint32_t pads = currentMask();
         const uint32_t mask = dtb::sources::sanitize(pads);
-        const int channel = dtb::sources::midiTrack(mask, getInt(kMidi));
+        const dtb::Device dev = dtb::device();         // the screen: the model last found
+        const dtb::Device ccDev = dtb::liveDevice();   // CC numbers: only for the unit found now
+        const int channel = midiTrackFor(mask, getInt(kMidi), dev);
 
         if (slot_)
         {
@@ -263,14 +280,14 @@ public:
             while (midi_->popInbound(in))
             {
                 int value = 0;
-                const int i = sender_.inbound(in.cc, in.value, v, value);
+                const int i = sender_.inbound(in.cc, in.value, v, value, ccDev);
                 if (i < 0) continue;
                 v[i] = value;
                 set(paramOf(i), (float) value);
                 notifyPending_[i] = true;
             }
         }
-        sender_.process(v, channel, n, sink);
+        sender_.process(v, channel, n, sink, ccDev);
         int told = 0;
         for (int i = 0; i < dtb::cc::kCount && told < kMaxNotifications; ++i)
             if (notifyPending_[i])
@@ -302,16 +319,18 @@ public:
         }
         if (displayHold_ > 0 && (displayHold_ -= n) <= 0)
         {
-            shownStatus_ = shownSample_ = -1;
+            shownStatus_ = shownSample_ = shownModel_ = -1;
             for (int& v : toldSrc_) v = -1;
         }
-        const int status = dtb::status::code(statusNow(mask, channel));
+        const int status = dtb::status::code(statusNow(mask, channel, dev));
         uint32_t serial = 0;
         if (channel >= 0) dtb::midi::sampleName(channel, nullptr, 0, &serial);
         // What the sample line depends on: the name (its serial) and which case it shows.
         const int midiChoice = getInt(kMidi);
         const uint32_t tracks = mask & dtb::sources::kTracks;
         const uint32_t lineCase = channel >= 0 ? (uint32_t) channel + 1 : midiChoice == 1 ? 17u
+                                  : midiChoice >= 2 && midiChoice - 2 >= dtb::trackCount(dev)
+                                    ? 19u + (uint32_t) (midiChoice - 2 - dtb::trackCount(dev))   // 19..26: one per track
                                   : (tracks & (tracks - 1)) ? 18u : 0u;
         const int sampleKey = (int) ((serial * 32u + lineCase) & 1023u);
         if (status != shownStatus_ && told < kMaxNotifications)
@@ -319,6 +338,14 @@ public:
             set(kStatus, (float) status);
             notifyHostParameterChanged(kStatus);
             shownStatus_ = status;
+            ++told;
+        }
+        const int model = dev == dtb::kDigitakt1 ? 1 : 0;   // (none known yet: the Digitakt II's full screen)
+        if (model != shownModel_ && told < kMaxNotifications)
+        {
+            set(kModel, (float) model);
+            notifyHostParameterChanged(kModel);
+            shownModel_ = model;
             ++told;
         }
         if (sampleKey != shownSample_ && told < kMaxNotifications)
@@ -368,7 +395,6 @@ private:
         using dtb::cc::Kind;
         switch (d.kind)
         {
-            case Kind::Switch: return mpc::boolParam(d.id, d.name, d.def != 0);
             case Kind::Dest:
                 return mpc::choiceParam(d.id, d.name, std::vector<std::string>(dtb::cc::kDestNames, dtb::cc::kDestNames + dtb::cc::kDestCount), d.def);
             case Kind::Wave:
@@ -397,18 +423,26 @@ private:
     }
 
     // The status line now (any thread: atomics only).
-    dtb::status::Status statusNow(uint32_t mask, int midiTrack) const
+    dtb::status::Status statusNow(uint32_t mask, int midiTrack, dtb::Device dev) const
     {
         const uint32_t others = slot_ ? slot_->othersMask.load(std::memory_order_relaxed) : 0;
-        return dtb::status::compute((int) dtb::state(), dtb::midi::state() == dtb::midi::kConnected, midiTrack, mask, others);
+        return dtb::status::compute((int) dtb::state(), dtb::midi::state() == dtb::midi::kConnected, midiTrack, mask, others, dev);
+    }
+
+    // The Digitakt track MIDI goes to (-1: none). Not past this Digitakt's audio tracks: on a first
+    // Digitakt, channels 9-16 belong to its MIDI tracks (and often its FX and Auto channels).
+    static int midiTrackFor(uint32_t mask, int midiChoice, dtb::Device dev)
+    {
+        const int t = dtb::sources::midiTrack(mask, midiChoice);
+        return t < dtb::trackCount(dev) ? t : -1;
     }
 
     // The sample line: the MIDI track's sample name, or why no MIDI goes out.
-    static std::string sampleText(int midiChoice, uint32_t mask, int midiTrack)
+    static std::string sampleText(int midiChoice, uint32_t mask, int midiTrack, dtb::Device dev)
     {
         char name[dtb::midi::kNameMax];
         const bool known = midiTrack >= 0 && dtb::midi::sampleName(midiTrack, name, sizeof name, nullptr);
-        return dtb::status::sampleLine(midiChoice, mask, midiTrack, known ? name : nullptr);
+        return dtb::status::sampleLine(midiChoice, mask, midiTrack, known ? name : nullptr, dev);
     }
 
     uint32_t currentMask() const
@@ -419,7 +453,7 @@ private:
         return m;
     }
     uint32_t playedMask() const { return dtb::sources::sanitize(currentMask()); }
-    int currentMidiTrack() const { return dtb::sources::midiTrack(playedMask(), getInt(kMidi)); }
+    int currentMidiTrack() const { return midiTrackFor(playedMask(), getInt(kMidi), dtb::device()); }
 
     // Set the toggles to `m`: offs first, then ons (an on re-enters parameterChanged).
     void applyMask(uint32_t m)
@@ -441,6 +475,7 @@ private:
     dtb::cc::Sender sender_;
     bool notifyPending_[dtb::cc::kCount] = {};   // set from the Digitakt, not yet told to the MPC
     int shownStatus_ = -1, shownSample_ = -1;    // what the MPC was last told the text lines are
+    int shownModel_ = -1;                        // ... and Model
     int displayHold_ = 0;
     int lastRead_ = -1;
     dtb::StreamReader reader_;

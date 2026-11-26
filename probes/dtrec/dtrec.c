@@ -20,6 +20,7 @@
 
 #include "engine.h"
 #include "dt2_desc.h"
+#include "dt1_desc.h"
 
 int debug_level = 0;
 
@@ -179,7 +180,7 @@ main (int argc, char **argv)
   if (getenv ("DTREC_DEBUG"))
     debug_level = atoi (getenv ("DTREC_DEBUG"));
 
-  // Find the Digitakt II by VID/PID.
+  // Find a Digitakt II or a Digitakt (1) by VID/PID.
   struct ow_device dev;
   memset (&dev, 0, sizeof dev);
   dev.desc = DT2_DESC;
@@ -196,8 +197,9 @@ main (int argc, char **argv)
     {
       struct libusb_device_descriptor dd;
       libusb_get_device_descriptor (list[i], &dd);
-      if (dd.idVendor == 0x1935 && dd.idProduct == DT2_DESC.pid)
+      if (dd.idVendor == 0x1935 && (dd.idProduct == DT2_DESC.pid || dd.idProduct == DT1_DESC.pid))
 	{
+	  dev.desc = dd.idProduct == DT1_DESC.pid ? DT1_DESC : DT2_DESC;
 	  dev.vid = dd.idVendor;
 	  dev.pid = dd.idProduct;
 	  dev.bus = libusb_get_bus_number (list[i]);
@@ -209,10 +211,11 @@ main (int argc, char **argv)
   libusb_exit (lc);
   if (!found)
     {
-      fprintf (stderr, "Digitakt II (1935:%04x) not found. Is USB CONFIG = Overbridge?\n", DT2_DESC.pid);
+      fprintf (stderr, "No Digitakt II (1935:%04x) or Digitakt (1935:%04x). Is USB CONFIG = Overbridge?\n",
+	       DT2_DESC.pid, DT1_DESC.pid);
       return 1;
     }
-  printf ("found Digitakt II at bus %03d address %03d\n", dev.bus, dev.address);
+  printf ("found %s at bus %03d address %03d\n", dev.desc.name, dev.bus, dev.address);
 
   // The engine takes ownership of the device and frees it in ow_engine_destroy.
   struct ow_device *heapdev = malloc (sizeof dev);

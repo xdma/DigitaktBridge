@@ -54,7 +54,9 @@ int fCreatePort(void*, const char*, unsigned caps, unsigned)
 int fConnectTo(void*, int, int client, int) { if (client != g.client) return -1; g.connected = true; return 0; }
 int fConnectFrom(void*, int, int, int) { return 0; }
 int fNonblock(void*, int) { return 0; }
-int fFindClient(const char* part) { return std::strcmp(part, "Digitakt II") == 0 ? g.client : -1; }
+// Like alsa_dl's findClient: the part matched inside the client's name (a Digitakt II's here; a
+// first Digitakt's is "Elektron Digitakt").
+int fFindClient(const char* part) { return std::strstr("Elektron Digitakt II", part) ? g.client : -1; }
 
 std::vector<uint8_t> reply(uint16_t seq, uint8_t opcode, const std::vector<uint8_t>& body)
 {

@@ -108,12 +108,64 @@ for tab in tabs:
     check(not over, "%s: no label over a button %s" % (name, over or ""))
     if name == "MAIN":
         bound = sorted(bound_param(b) for b in buttons)
-        want = sorted(list(range(index["Src Main"], index["Src Input"] + 1)) + [index["Mute"], index["Read"]])
-        check(bound == want, "MAIN: 21 source pads, Mute and Read as buttons")
+        want = sorted(list(range(index["Src Main"], index["Src Input"] + 1)) +
+                      [index["Src Main"], index["Src Input"], index["Read"]])
+        check(bound == want, "MAIN: 21 source pads (MAIN and INPUT twice: one per model) and Read as buttons (no Mute)")
         lines = sorted(bound_param(l) for l in labels)
         check(lines == sorted([index["Status"], index["Sample"]]), "MAIN: the status and sample lines")
     else:
         check(not buttons, "%s: no buttons" % name)
+
+# a first Digitakt: hidden by Model (DT2-only entries) or shown only with it (the LFO3 note)
+model = index.get("Model", -1)
+DT2_ONLY = "IndexedEnabling/0/2/Parameter %d" % model
+DT1_ONLY = "IndexedEnabling/1/2/Parameter %d" % model
+check(model >= 0, "Model parameter exists")
+
+
+def handles(entry):
+    return entry["bounds"].get("additionalInvalidatingHandles", [])
+
+
+by_tab = {t["tabName"]: t["componentDefinition"]["componentsData"] for t in tabs}
+main_btns = [e for e in by_tab["MAIN"] if e["componentData"]["type"] == "Button"]
+twice = (index["Src Main"], index["Src Input"])
+main_btn = {bound_param(e): e for e in main_btns if bound_param(e) not in twice}
+src = index["Src Main"]
+hidden = [src + t for t in range(9, 17)] + [src + 17, src + 18, src + 19]
+check(all(handles(main_btn[p]) == [DT2_ONLY] for p in hidden), "MAIN: pads 9-16, DELAY, REVERB, CHORUS hidden on a DT1")
+kept = [src + t for t in range(1, 9)] + [index["Read"]]
+check(all(handles(main_btn[p]) == [] for p in kept), "MAIN: pads 1-8 and READ always shown")
+pad9 = rect(main_btn[src + 9]["bounds"]["bounds"])
+for pname in twice:
+    both = [e for e in main_btns if bound_param(e) == pname]
+    dt1 = [rect(e["bounds"]["bounds"]) for e in both if handles(e) == [DT1_ONLY]]
+    dt2 = [rect(e["bounds"]["bounds"]) for e in both if handles(e) == [DT2_ONLY]]
+    check(len(both) == 2 and len(dt1) == 1 and len(dt2) == 1, "MAIN: %s once per model" % names[pname])
+    if dt1 and dt2:
+        check(dt1[0][1] == pad9[1] and dt1[0][1] < dt2[0][1], "MAIN: on a DT1, %s moves up to pads 9-16's row" % names[pname])
+dt1_row = sorted(rect(e["bounds"]["bounds"])[0] for e in main_btns if handles(e) == [DT1_ONLY])
+check(len(dt1_row) == 2 and dt1_row[0] == pad9[0], "MAIN: on a DT1, MAIN then INPUT side by side from the left")
+
+
+def slot(tab, pname):
+    return next(e for e in by_tab[tab] if e["componentData"]["type"] in defs and bound_param(e) == index[pname])
+
+
+check(handles(slot("FX", "Chorus")) == [DT2_ONLY] and all(handles(slot("FX", n)) == [] for n in ("Delay", "Reverb", "Drive")),
+      "FX: only Chorus hidden on a DT1")
+check(all(handles(slot("LFO3", n)) == [DT2_ONLY] for n in KNOBS["LFO3"]), "LFO3: its knobs hidden on a DT1")
+notes = [e for e in by_tab["LFO3"] if e["componentData"]["type"] == "Label" and bound_param(e) == model]
+check(len(notes) == 1 and notes[0]["componentData"]["data"]["type"] == "Value" and handles(notes[0]) == [DT1_ONLY],
+      "LFO3: the Model note, shown only on a DT1")
+others = [e for t, comps in by_tab.items() if t != "LFO3" for e in comps if bound_param(e) == model]
+check(not others, "Model shown nowhere else")
+V2_KEYS = ["version", "acceptsHWFocus", "showWhenDataModelInvalid", "whenVisible", "boundsType", "bounds",
+           "additionalInvalidatingHandles"]
+v2 = [e["bounds"] for e in entries if "additionalInvalidatingHandles" in e["bounds"]]
+check(v2 and all(b["version"] == 2 and list(b.keys()) == V2_KEYS for b in v2), "conditional bounds: version 2, key order")
+qmaps = [m["Q-Links"] for m in ql["Screen Mode Q-Links"]["map"]] + [ql["Program Mode Q-Links"]]
+check(all(model not in q.values() for q in qmaps), "no Q-Link on Model")
 
 # images: all present, memory budget
 images = set(re.findall(r'"(?:image|filmStrip|onImage|offImage|foregroundImage|backgroundImage)": "([^"]+)"', tui_text))
