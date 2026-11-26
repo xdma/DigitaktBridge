@@ -369,3 +369,13 @@ unchanged. `cc_params.h` has a DT1 CC column and DT1 destination codes; controls
 destinations) send nothing and show "n/a". MIDI never goes past track 8 on a DT1 (Dima's channels 9 and 10 are
 FX and Auto). `dthost` with 5 instances (Main, Track 1, 2, 8, 9): status "device Digitakt", streaming at
 47992.8 Hz; Main stereo, Track 1 and 2 mono (L = R), Track 8 silent as in the raw capture, Track 9 silent.
+
+Screen follows the model, MUTE removed (same day; design `docs/superpowers/specs/2026-11-26-dttrack-dt1-ui-design.md`):
+- MUTE is gone: one switch per instance showed a mute state after a track change that the Digitakt did not have,
+  and the DT1 sends nothing when it mutes (`dtmidi listen` while Dima muted tracks 2-4: no message at all), so DT
+  Track could not follow. Mute with the MPC channel.
+- A hidden int parameter Model (1 with a DT1) drives `IndexedEnabling/<0|1>/2/Parameter <Model>` in
+  `additionalInvalidatingHandles`. On the MPC, a fresh instance (Model 0) with the DT1 connected drops the DT2-only
+  entries as soon as the plugin sets Model: the visibility is re-evaluated live, no reload.
+- Two Buttons on the same parameter (MAIN and INPUT: one per model, at different places) both work and redraw
+  together (Dima checked MAIN exclusivity and INPUT on the DT1).

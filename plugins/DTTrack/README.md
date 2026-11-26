@@ -33,13 +33,14 @@ DT Track finds whichever Digitakt is on the USB port; the status line says which
 What a first Digitakt changes:
 
 - 8 audio tracks, and its Overbridge track outputs are mono (pre-pan): DT Track plays each on both sides. It has
-  no Delay, Reverb or Chorus outputs. Pads 9–16, DELAY, REVERB and CHORUS stay silent, and the status line says
-  so ("Track 9: not on Digitakt 1"). MIDI to tracks 9–16 is off ("MIDI off: DT1 has 8 tracks"): those channels
-  belong to its MIDI tracks.
-- The knobs send the first Digitakt's own CC numbers (they differ for AMP and the FX sends). Chorus and the LFO3
-  page send nothing (their values read "n/a"). LFO destinations it does not have (Bank, Filter Type, Env Reset,
-  Base-Width routing, Key Tracking, Amp Sustain and Release, Chorus Send, Overdrive routing) send nothing either:
-  the Digitakt keeps the destination it had.
+  no Delay, Reverb or Chorus outputs.
+- The screen follows: pads 9-16 and DELAY, REVERB, CHORUS disappear, MAIN and INPUT move up next to each other
+  under pads 1-8; the FX page has no Chorus knob; the LFO3 page (its tab cannot be hidden) reads "Not supported on
+  Digitakt 1". MIDI Track 9-16 cannot be hidden from the MIDI list: picking one sends nothing and the second line
+  reads "T9: unsupported on Digitakt 1".
+- The knobs send the first Digitakt's own CC numbers (they differ for AMP and the FX sends). LFO destinations it
+  does not have (Bank, Filter Type, Env Reset, Base-Width routing, Key Tracking, Amp Sustain and Release, Chorus
+  Send, Overdrive routing) send nothing: the Digitakt keeps the destination it had.
 - LFO Speed and Depth go out at 128 steps (the first Digitakt sends no fine CC for them, so DT Track sends it the
   coarse value only).
 - One Digitakt at a time: with both plugged in, the audio and the MIDI may each pick a different one.
