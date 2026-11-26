@@ -154,7 +154,7 @@ def main():
     index = {n: i for i, n in enumerate(names)}
     if len(index) != len(names):
         sys.exit("parameter names are not unique")
-    needed = [n for page in KNOBS.values() for n in page] + ["Status", "Sample", "Mute", "Read", "Src Main", "Src Input", "MIDI"]
+    needed = [n for page in KNOBS.values() for n in page] + ["Status", "Sample", "Read", "Src Main", "Src Input", "MIDI"]
     missing = [n for n in needed if n not in index]
     if missing:
         sys.exit("no parameter named %s in params.json" % missing)
@@ -214,7 +214,7 @@ def main():
                 on, off = captioned("bus_" + caption.lower(), BUS_W, PAD_H, caption, accent)
                 comps.append(button("Bus " + caption, first + s, on, off, "%d %d %d %d" %
                                     (PAD_X + i * (BUS_W + GAP), BUS_Y, BUS_W, PAD_H)))
-            for i, (caption, pname) in enumerate((("MUTE", "Mute"), ("READ", "Read"))):
+            for i, (caption, pname) in enumerate((("READ", "Read"),)):
                 on, off = captioned("sw_" + caption.lower(), SWITCH_W, PAD_H, caption, SWITCH_GREY)
                 comps.append(button("Switch " + caption, index[pname], on, off, "%d %d %d %d" %
                                     (SWITCH_X, PAD_Y + i * (PAD_H + GAP), SWITCH_W, PAD_H)))

@@ -44,7 +44,7 @@ int main()
 {
     int v[kCount];
     for (int i = 0; i < kCount; ++i) v[i] = kDefs[i].def;
-    const int freq = index("f_freq"), speed = index("l1_speed"), dest = index("l1_dest"), mute = index("mute");
+    const int freq = index("f_freq"), speed = index("l1_speed"), dest = index("l1_dest");
 
     Sender s;
     Sink sink;
@@ -82,10 +82,11 @@ int main()
     blocks(s, v, 0, sink, 1);
     check(sink.got.size() == 1 && sink.got[0].cc == 105 && sink.got[0].v == 36, "LFO destination sends the Digitakt's code");
 
-    sink.got.clear();
-    v[mute] = 1;
-    blocks(s, v, 0, sink, 1);
-    check(sink.got.size() == 1 && sink.got[0].cc == 94 && sink.got[0].v == 127, "Mute on sends 127");
+    check(index("mute") < 0, "no_mute: no Mute control");
+    {
+        int value = 0;
+        check(s.inbound(94, 127, v, value) == -1, "no_mute: CC 94 from the Digitakt is ignored");
+    }
 
     sink.got.clear();
     v[freq] = 5;

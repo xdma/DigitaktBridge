@@ -4,7 +4,7 @@
 // Performer (docs/knowledge/digitakt-2.md, devices/digitakt2/cc.json: "verified": false,
 // only a few checked on a DT2). All go to the track's own channel.
 // The first Digitakt (cc1, kDestCodes1): AMP, the FX sends and both LFOs were read off a DT1
-// (OS 1.54) on 2026-11-26 by turning its encoders; mute 94 checked by sending it. SRC and FILTER
+// (OS 1.54) on 2026-11-26 by turning its encoders. SRC and FILTER
 // (the same numbers as on the Digitakt II) come from Performer's echo check of a DT1 (2026-10-30,
 // docs/hardware-notes.md). It sends no LSBs, so DT Track sends it the MSB only. It has no chorus
 // and no LFO3: those send nothing.
@@ -29,7 +29,7 @@
 
 namespace dtb::cc {
 
-enum class Kind : uint8_t { Value, Bipolar, HiRes, Switch, Dest, Wave };
+enum class Kind : uint8_t { Value, Bipolar, HiRes, Dest, Wave };
 
 struct Def
 {
@@ -42,9 +42,10 @@ struct Def
     int cc1;            // the first Digitakt's CC (no LSB); -1: it has no such control
 };
 
-// Append only: the order is the controls' order (DTTrack.cpp maps it to parameter indices).
+// The order is the controls' order (DTTrack.cpp maps it to parameter indices).
+// No Mute (removed 2026-11-26): one switch per instance cannot show a per-track state, and the
+// Digitakt does not report its mutes. Mute with the MPC channel instead.
 constexpr Def kDefs[] = {
-    {"mute", "Mute", 94, -1, Kind::Switch, 0, 94},
     // SOUND: FILTER
     {"f_freq", "Freq", 74, -1, Kind::Value, 127, 74},
     {"f_reso", "Reso", 75, -1, Kind::Value, 0, 75},
@@ -83,7 +84,7 @@ constexpr Def kDefs[] = {
 constexpr int kCount = (int) (sizeof kDefs / sizeof kDefs[0]);
 // The first kLegacyCount controls' parameters follow Transpose directly; the later ones were
 // added after Status, Sample and Read existed, so their parameters come after Read (DTTrack.cpp).
-constexpr int kLegacyCount = 25;
+constexpr int kLegacyCount = 24;
 static_assert(kCount == kLegacyCount + 4, "LFO3 appended after the legacy controls");
 
 // LFO destinations: screen label and the CC value the Digitakt II takes for it (codes read
@@ -129,7 +130,6 @@ inline int maxValue(const Def& d)
     switch (d.kind)
     {
         case Kind::HiRes: return 16383;
-        case Kind::Switch: return 1;
         case Kind::Dest: return kDestCount - 1;
         case Kind::Wave: return kWaveCount - 1;
         default: return 127;
@@ -162,7 +162,6 @@ inline bool toCC(const Def& d, int v, int& msb, int& lsb, Device dev = kDigitakt
     switch (d.kind)
     {
         case Kind::HiRes: msb = (v >> 7) & 127; if (lsbOf(d, dev) >= 0) lsb = v & 127; break;
-        case Kind::Switch: msb = v ? 127 : 0; break;
         case Kind::Dest: msb = destCode(v, dev); break;
         default: msb = v & 127;
     }
@@ -178,7 +177,6 @@ inline bool fromCC(const Def& d, int ccNum, int value, int current, int& out, De
         switch (d.kind)
         {
             case Kind::HiRes: out = (value << 7) | (current & 127); return true;   // the LSB follows
-            case Kind::Switch: out = value >= 64 ? 1 : 0; return true;
             case Kind::Dest:
                 for (int i = 0; i < kDestCount; ++i)
                     if (destCode(i, dev) == value) { out = i; return true; }

@@ -108,8 +108,8 @@ for tab in tabs:
     check(not over, "%s: no label over a button %s" % (name, over or ""))
     if name == "MAIN":
         bound = sorted(bound_param(b) for b in buttons)
-        want = sorted(list(range(index["Src Main"], index["Src Input"] + 1)) + [index["Mute"], index["Read"]])
-        check(bound == want, "MAIN: 21 source pads, Mute and Read as buttons")
+        want = sorted(list(range(index["Src Main"], index["Src Input"] + 1)) + [index["Read"]])
+        check(bound == want, "MAIN: 21 source pads and Read as buttons (no Mute)")
         lines = sorted(bound_param(l) for l in labels)
         check(lines == sorted([index["Status"], index["Sample"]]), "MAIN: the status and sample lines")
     else:

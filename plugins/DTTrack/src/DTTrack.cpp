@@ -18,7 +18,7 @@
 //   Source   which Overbridge pair to play: Main, Track 1-16, Delay, Reverb, Chorus, Input.
 //   Extra    safety latency on top of the automatic minimum (ms). Raise it if you hear clicks.
 //   Transpose  semitones added to notes from the MPC track (60 = the sample's own pitch).
-//   Mute, SOUND and LFO controls (cc_params.h): sent to the Digitakt track as CCs when turned,
+//   SOUND and LFO controls (cc_params.h): sent to the Digitakt track as CCs when turned,
 //            never on load; turning the Digitakt's own encoders moves them too.
 //
 // Starts, resyncs and Source changes fade or crossfade over 5 ms (reader.h).
@@ -122,8 +122,8 @@ public:
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
 
-        static_assert(kStatus == 29 && kRead == 31 && kFirstLfo3 == 32, "parameter order is append-only");
-        static_assert(kFirstFrame == 36 && kFirstSrc == 42 && kMidi == 63, "parameter order is append-only");
+        static_assert(kStatus == 28 && kRead == 30 && kFirstLfo3 == 31, "the skin and tests know these indices");
+        static_assert(kFirstFrame == 35 && kFirstSrc == 41 && kMidi == 62, "the skin and tests know these indices");
         static_assert(dtb::kNumSources == dtb::sources::kNumSources, "one toggle per Overbridge pair");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
         addProgram("Main", {0, 0, kDefaultExtraMs, 0});
@@ -378,7 +378,6 @@ private:
         using dtb::cc::Kind;
         switch (d.kind)
         {
-            case Kind::Switch: return mpc::boolParam(d.id, d.name, d.def != 0);
             case Kind::Dest:
                 return mpc::choiceParam(d.id, d.name, std::vector<std::string>(dtb::cc::kDestNames, dtb::cc::kDestNames + dtb::cc::kDestCount), d.def);
             case Kind::Wave:

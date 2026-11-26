@@ -55,12 +55,11 @@ Q-Links turn the four knobs at the bottom of the page.
 | Control | What it does |
 | --- | --- |
 | Pads 1–16, MAIN, DELAY, REVERB, CHORUS, INPUT | The sources: any set of the Digitakt's Overbridge pairs, summed. Tap to turn one on or off (touch only: not on Q-Links, not automated). MAIN holds every track already, so it is exclusive: MAIN on turns the others off, any other on turns MAIN off |
-| MUTE | Mutes the MIDI track in the Digitakt itself (CC 94) |
 | READ | Reads the sample names from the Digitakt again (press it after changing a sample or kit there) |
 | Volume | Output gain, dB (the sum is not scaled: Volume sets the level) |
 | Extra | Safety latency on top of the automatic minimum, ms (default 4). Raise it if you hear clicks. All instances use the largest Extra any of them has |
 | Transpose | Semitones added to notes from the MPC track. Note 60 plays the sample at its own pitch |
-| MIDI | Which Digitakt track the notes, Transpose, the knobs' CCs and MUTE go to. Auto: the one track that is on (with two or more tracks on, none). Off: none. Track 1–16: that track, whatever is on |
+| MIDI | Which Digitakt track the notes, Transpose, and the knobs' CCs go to. Auto: the one track that is on (with two or more tracks on, none). Off: none. Track 1–16: that track, whatever is on |
 
 At the top, two lines of text. The first: whether the Digitakt is connected, "No source on", or a warning that
 another DT Track plays a source of this one too ("Track 5 also on another DT", "Main doubles Track 3", "Track 3
@@ -95,7 +94,7 @@ depends on the filter type and the machine (for example Feedback on the comb fil
   Off, or Auto with no track or several tracks on) no MIDI goes out.
 - A control sends its CC only when you turn it (or MPC automation moves it). Loading a project, a preset or a
   program, or changing the sources or the MIDI track, sends nothing: the Digitakt keeps its sound until you touch a control.
-- Without a MIDI track (MIDI Off, or Auto with no track or several tracks on) MUTE and the SOUND and LFO knobs
+- Without a MIDI track (MIDI Off, or Auto with no track or several tracks on) the SOUND and LFO knobs
   still move on screen but send nothing; the second text line says "MIDI off". Pick a track with MIDI to use them.
 - DT Track cannot read the Digitakt's current settings, so a control may jump the first time you turn it.
 - Turning the Digitakt's own encoders moves DT Track's controls to match.
