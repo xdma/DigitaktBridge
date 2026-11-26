@@ -81,7 +81,9 @@ void release(InstanceStats* slot);
 
 // Audio-thread safe accessors.
 State state();
-Device device();                     // the Digitakt last found on USB (kNoDevice: none yet)
+Device device();                     // the Digitakt last found on USB (kNoDevice: none yet): for the screen
+Device liveDevice();                 // the Digitakt found now (kNoDevice while searching or between streams):
+                                     // for CC numbers, so a swapped unit never gets the other model's
 const float* ring();                 // kRingFrames * kChannels floats, interleaved
 uint64_t written();                  // total frames written (acquire load)
 bool model(Model& out);              // false if no model yet

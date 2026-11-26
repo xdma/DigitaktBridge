@@ -215,6 +215,7 @@ int main()
         check(s1.inbound(115, 3, w, val, kDigitakt1) == -1, "dt1_cc_map: LFO2 aimed at LFO1 (code 3) is ignored");
         check(s1.inbound(59, 5, w, val, kDigitakt1) == -1, "dt1_cc_map: no LSBs on a DT1");
         check(s1.inbound(12, 5, w, val, kDigitakt1) == -1, "dt1_cc_map: CC 12 is not chorus on a DT1");
+        check(s1.inbound(81, 40, w, val, dtb::kNoDevice) == -1, "no_device: inbound CCs are ignored while no Digitakt is found");
         int dt1Codes = 0;
         for (int i = 0; i < kDestCount; ++i) dt1Codes += kDestCodes1[i] >= 0;
         check(dt1Codes == 29, "dt1_cc_map: None + the 28 destinations the DT1's DEST encoder sent");

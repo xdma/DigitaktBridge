@@ -246,6 +246,7 @@ public:
     // and its new value in `value`, or -1 (not ours, or inside the echo guard).
     int inbound(int ccNum, int ccValue, const int* values, int& value, Device dev = kDigitakt2)
     {
+        if (dev == kNoDevice) return -1;   // which numbers mean what depends on the model
         for (int i = 0; i < kCount; ++i)
         {
             int v;

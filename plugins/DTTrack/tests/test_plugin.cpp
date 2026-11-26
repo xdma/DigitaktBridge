@@ -378,6 +378,17 @@ void testSourceSet()
         p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
         check(std::string(text) == "Track 9: not on Digitakt 1", "dt1_status: Track 9 is not on a DT1");
         setSrc(p, 9, false);
+        setMidi(p, 10);   // Track 9
+        p.process(2);
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx + 1, 0, text, 0);
+        check(std::string(text) == "T9: unsupported on Digitakt 1", "dt1_sample_line: MIDI Track 9 is unsupported");
+        setMidi(p, 13);   // Track 12
+        clearAutomate();
+        p.process(2);
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx + 1, 0, text, 0);
+        check(std::string(text) == "T12: unsupported on Digitakt 1" && g_automate[kStatusIdx + 1] >= 1,
+              "dt1_sample_line: switching to Track 12 tells the MPC the new text");
+        setMidi(p, 0);
         dtb::testSetDevice(dtb::kDigitakt2);
         slot->othersMask.store(0);
         dtb::testSetState(dtb::kStopped);

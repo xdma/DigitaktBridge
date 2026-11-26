@@ -47,6 +47,7 @@ void release(InstanceStats*) {}
 void testSetState(State s) { g_testState = s; }
 void testSetDevice(Device d) { g_testDevice = d; }
 Device device() { return g_testDevice; }
+Device liveDevice() { return g_testDevice; }
 State state() { return g_testState; }
 const float* ring() { return g_silence; }
 uint64_t written() { return 0; }
@@ -107,6 +108,7 @@ float* g_ring = nullptr;       // allocated once, never freed (readers may still
 std::atomic<uint64_t> g_written{0};
 std::atomic<int> g_state{kStopped};
 std::atomic<int> g_device{kNoDevice};   // the Digitakt last found
+std::atomic<int> g_live{kNoDevice};     // the Digitakt found now: cleared while searching
 int g_outputs = kChannels;              // the running engine's channels per frame (set before it starts)
 InstanceStats g_slots[kMaxSlots];
 char g_error[256] = "";
@@ -301,6 +303,7 @@ void managerMain()
         const ow_device_desc* desc = nullptr;
         if (!findDevice(bus, address, desc))
         {
+            g_live.store(kNoDevice);
             snprintf(g_error, sizeof g_error, "Digitakt not found (USB CONFIG = Overbridge?)");
             writeStatus(lastT, lastW);
             sleepWhileRunning(1.0);
@@ -308,6 +311,7 @@ void managerMain()
         }
 
         g_device.store(desc == &DT1_DESC ? kDigitakt1 : kDigitakt2);
+        g_live.store(g_device.load());
         g_outputs = (int) desc->outputs;   // (the engine thread starts after this)
         g_state.store(kStarting);
         ow_device* dev = (ow_device*) calloc(1, sizeof(ow_device));   // the engine frees it
@@ -360,6 +364,7 @@ void managerMain()
         if (g_run.load())
             snprintf(g_error, sizeof g_error, "stream stopped (status %d), reconnecting",
                      (int) ow_engine_get_status(engine));
+        g_live.store(kNoDevice);   // (the unit may be gone or swapped: found again before CCs go out)
         ow_engine_stop(engine);
         ow_engine_wait(engine);
         ow_engine_destroy(engine);
@@ -420,6 +425,7 @@ void release(InstanceStats* slot)
 
 State state() { return (State) g_state.load(std::memory_order_relaxed); }
 Device device() { return (Device) g_device.load(std::memory_order_relaxed); }
+Device liveDevice() { return (Device) g_live.load(std::memory_order_relaxed); }
 const float* ring() { return g_ring; }
 uint64_t written() { return g_written.load(std::memory_order_acquire); }
 

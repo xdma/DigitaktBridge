@@ -235,7 +235,8 @@ public:
         // time it lands, and would race with the rule being applied); the next tap makes them consistent.
         const uint32_t pads = currentMask();
         const uint32_t mask = dtb::sources::sanitize(pads);
-        const dtb::Device dev = dtb::device();
+        const dtb::Device dev = dtb::device();         // the screen: the model last found
+        const dtb::Device ccDev = dtb::liveDevice();   // CC numbers: only for the unit found now
         const int channel = midiTrackFor(mask, getInt(kMidi), dev);
 
         if (slot_)
@@ -279,14 +280,14 @@ public:
             while (midi_->popInbound(in))
             {
                 int value = 0;
-                const int i = sender_.inbound(in.cc, in.value, v, value, dev);
+                const int i = sender_.inbound(in.cc, in.value, v, value, ccDev);
                 if (i < 0) continue;
                 v[i] = value;
                 set(paramOf(i), (float) value);
                 notifyPending_[i] = true;
             }
         }
-        sender_.process(v, channel, n, sink, dev);
+        sender_.process(v, channel, n, sink, ccDev);
         int told = 0;
         for (int i = 0; i < dtb::cc::kCount && told < kMaxNotifications; ++i)
             if (notifyPending_[i])
@@ -328,7 +329,8 @@ public:
         const int midiChoice = getInt(kMidi);
         const uint32_t tracks = mask & dtb::sources::kTracks;
         const uint32_t lineCase = channel >= 0 ? (uint32_t) channel + 1 : midiChoice == 1 ? 17u
-                                  : midiChoice >= 2 && midiChoice - 2 >= dtb::trackCount(dev) ? 19u
+                                  : midiChoice >= 2 && midiChoice - 2 >= dtb::trackCount(dev)
+                                    ? 19u + (uint32_t) (midiChoice - 2 - dtb::trackCount(dev))   // 19..26: one per track
                                   : (tracks & (tracks - 1)) ? 18u : 0u;
         const int sampleKey = (int) ((serial * 32u + lineCase) & 1023u);
         if (status != shownStatus_ && told < kMaxNotifications)
