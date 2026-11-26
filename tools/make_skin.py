@@ -223,7 +223,10 @@ def main():
                 on, off = captioned("bus_" + caption.lower(), BUS_W, PAD_H, caption, accent)
                 comps.append(button("Bus " + caption, first + s, on, off, "%d %d %d %d" %
                                     (PAD_X + i * (BUS_W + GAP), BUS_Y, BUS_W, PAD_H),
-                                    dt2_only if s in (17, 18, 19) else None))
+                                    dt2_only if s in (17, 18, 19, 20) else None))
+                if s == 20:   # a first Digitakt has no returns: its INPUT sits right after MAIN
+                    comps.append(button("Bus INPUT DT1", first + s, on, off, "%d %d %d %d" %
+                                        (PAD_X + BUS_W + GAP, BUS_Y, BUS_W, PAD_H), dt1_only))
             for i, (caption, pname) in enumerate((("READ", "Read"),)):
                 on, off = captioned("sw_" + caption.lower(), SWITCH_W, PAD_H, caption, SWITCH_GREY)
                 comps.append(button("Switch " + caption, index[pname], on, off, "%d %d %d %d" %

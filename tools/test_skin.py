@@ -108,8 +108,8 @@ for tab in tabs:
     check(not over, "%s: no label over a button %s" % (name, over or ""))
     if name == "MAIN":
         bound = sorted(bound_param(b) for b in buttons)
-        want = sorted(list(range(index["Src Main"], index["Src Input"] + 1)) + [index["Read"]])
-        check(bound == want, "MAIN: 21 source pads and Read as buttons (no Mute)")
+        want = sorted(list(range(index["Src Main"], index["Src Input"] + 1)) + [index["Src Input"], index["Read"]])
+        check(bound == want, "MAIN: 21 source pads (INPUT twice: one per model) and Read as buttons (no Mute)")
         lines = sorted(bound_param(l) for l in labels)
         check(lines == sorted([index["Status"], index["Sample"]]), "MAIN: the status and sample lines")
     else:
@@ -127,12 +127,22 @@ def handles(entry):
 
 
 by_tab = {t["tabName"]: t["componentDefinition"]["componentsData"] for t in tabs}
-main_btn = {bound_param(e): e for e in by_tab["MAIN"] if e["componentData"]["type"] == "Button"}
+main_btns = [e for e in by_tab["MAIN"] if e["componentData"]["type"] == "Button"]
+main_btn = {bound_param(e): e for e in main_btns if bound_param(e) != index["Src Input"]}
 src = index["Src Main"]
 hidden = [src + t for t in range(9, 17)] + [src + 17, src + 18, src + 19]
 check(all(handles(main_btn[p]) == [DT2_ONLY] for p in hidden), "MAIN: pads 9-16, DELAY, REVERB, CHORUS hidden on a DT1")
-kept = [src + t for t in range(0, 9)] + [src + 20, index["Read"]]
-check(all(handles(main_btn[p]) == [] for p in kept), "MAIN: pads 1-8, MAIN, INPUT, READ always shown")
+kept = [src + t for t in range(0, 9)] + [index["Read"]]
+check(all(handles(main_btn[p]) == [] for p in kept), "MAIN: pads 1-8, MAIN, READ always shown")
+inputs = [e for e in main_btns if bound_param(e) == index["Src Input"]]
+main_x = rect(main_btn[src]["bounds"]["bounds"])[0]
+dt1_in = [e for e in inputs if handles(e) == [DT1_ONLY]]
+dt2_in = [e for e in inputs if handles(e) == [DT2_ONLY]]
+check(len(inputs) == 2 and len(dt1_in) == 1 and len(dt2_in) == 1, "MAIN: INPUT once per model")
+if len(dt1_in) == 1 and len(dt2_in) == 1:
+    check(rect(dt1_in[0]["bounds"]["bounds"])[0] < rect(dt2_in[0]["bounds"]["bounds"])[0] and
+          rect(dt1_in[0]["bounds"]["bounds"])[0] > main_x,
+          "MAIN: on a DT1, INPUT sits right next to MAIN")
 
 
 def slot(tab, pname):
