@@ -62,14 +62,18 @@ def argb(hexcol, alpha="ff"):
     return alpha + hexcol.lstrip("#").lower()
 
 
-def bounds(b, focus="No", show="Show", when="Always"):
-    return {"version": 1, "acceptsHWFocus": focus, "showWhenDataModelInvalid": show, "whenVisible": when,
-            "boundsType": "Absolute", "bounds": b}
+def bounds(b, focus="No", show="Show", when="Always", invalid=None):
+    """invalid: handles that hide the entry while any is invalid (version 2; ui-reference 7.4)."""
+    d = {"version": 2 if invalid else 1, "acceptsHWFocus": focus, "showWhenDataModelInvalid": show, "whenVisible": when,
+         "boundsType": "Absolute", "bounds": b}
+    if invalid:
+        d["additionalInvalidatingHandles"] = invalid
+    return d
 
 
-def entry(name, ctype, data, mapping, b, focus="No", show="Show", when="Always"):
+def entry(name, ctype, data, mapping, b, focus="No", show="Show", when="Always", invalid=None):
     return {"version": 2, "componentData": {"version": 1, "name": name, "type": ctype, "data": data},
-            "handle remapping": {"version": 1, "map": mapping}, "bounds": bounds(b, focus, show, when)}
+            "handle remapping": {"version": 1, "map": mapping}, "bounds": bounds(b, focus, show, when, invalid)}
 
 
 def pmap(i):
@@ -81,18 +85,19 @@ def style(height, colour, weight="Regular", just="left verticallyCentred", case=
             "colour": colour, "justification": just, "case": case}
 
 
-def value_label(name, param, b, height, colour):
-    return entry(name, "Label", {"version": 1, "textStyle": style(height, colour), "type": "Value", "handleName": "Data"},
-                 pmap(param), b, show="Hide")
+def value_label(name, param, b, height, colour, just="left verticallyCentred", invalid=None):
+    return entry(name, "Label", {"version": 1, "textStyle": style(height, colour, just=just), "type": "Value",
+                                 "handleName": "Data"}, pmap(param), b, show="Hide", invalid=invalid)
 
 
 def image(name, img, b):
     return entry(name, "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": img}, [], b)
 
 
-def button(name, param, on, off, b):
+def button(name, param, on, off, b, invalid=None):
     return entry(name, "Button", {"version": 2, "onImage": on, "offImage": off, "buttonId": 1, "numButtonsInGroup": 1,
-                                  "handleName": "Data", "gestureBehaviour": "Instant"}, pmap(param), b, show="Hide")
+                                  "handleName": "Data", "gestureBehaviour": "Instant"}, pmap(param), b, show="Hide",
+                 invalid=invalid)
 
 
 def knob_def(key, ring, frames, accent, overlay):
@@ -124,10 +129,10 @@ def knob_def(key, ring, frames, accent, overlay):
                                   "ignoreMousePresses": False, "disableCoarseDataWheel": False, "componentsData": comps}}
 
 
-def slot_entry(name, ctype, param, x):
+def slot_entry(name, ctype, param, x, invalid=None):
     return {"version": 2, "componentData": {"version": 1, "name": name, "type": ctype, "data": {"version": 1, "handleName": "Data"}},
             "handle remapping": {"version": 1, "map": pmap(param)},
-            "bounds": bounds("%d %d %d %d" % (x, SLOT_Y, SLOT_W, SLOT_H), "Yes", "Hide")}
+            "bounds": bounds("%d %d %d %d" % (x, SLOT_Y, SLOT_W, SLOT_H), "Yes", "Hide", invalid=invalid)}
 
 
 def tab(name, n, comps):
@@ -154,13 +159,16 @@ def main():
     index = {n: i for i, n in enumerate(names)}
     if len(index) != len(names):
         sys.exit("parameter names are not unique")
-    needed = [n for page in KNOBS.values() for n in page] + ["Status", "Sample", "Read", "Src Main", "Src Input", "MIDI"]
+    needed = [n for page in KNOBS.values() for n in page] + ["Status", "Sample", "Read", "Model", "Src Main", "Src Input", "MIDI"]
     missing = [n for n in needed if n not in index]
     if missing:
         sys.exit("no parameter named %s in params.json" % missing)
     if "Invert" in index and not into_build:
         sys.exit("params.json is from the DTTRACK_TEST_INVERT build: use --into-build (skins/ is for the normal build)")
     choice = {i for i, p in enumerate(plist) if p.get("kind") == "choice"}
+    # Model (1 with a first Digitakt): what it lacks is shown only at 0, the LFO3 note only at 1.
+    dt2_only = ["IndexedEnabling/0/2/Parameter %d" % index["Model"]]
+    dt1_only = ["IndexedEnabling/1/2/Parameter %d" % index["Model"]]
 
     out = tempfile.mkdtemp(prefix="dttrack-skin-")
     specs = dt_art.text_specs() + ([dt_art.caption_spec("INVERT")] if into_build else [])
@@ -209,11 +217,13 @@ def main():
                     t = r * 8 + c + 1
                     on, off = captioned("pad_%d" % t, PAD_W, PAD_H, str(t), accent)
                     comps.append(button("Pad %d" % t, first + t, on, off, "%d %d %d %d" %
-                                        (PAD_X + c * (PAD_W + GAP), PAD_Y + r * (PAD_H + GAP), PAD_W, PAD_H)))
+                                        (PAD_X + c * (PAD_W + GAP), PAD_Y + r * (PAD_H + GAP), PAD_W, PAD_H),
+                                        dt2_only if t > 8 else None))
             for i, (caption, s) in enumerate(BUSES):
                 on, off = captioned("bus_" + caption.lower(), BUS_W, PAD_H, caption, accent)
                 comps.append(button("Bus " + caption, first + s, on, off, "%d %d %d %d" %
-                                    (PAD_X + i * (BUS_W + GAP), BUS_Y, BUS_W, PAD_H)))
+                                    (PAD_X + i * (BUS_W + GAP), BUS_Y, BUS_W, PAD_H),
+                                    dt2_only if s in (17, 18, 19) else None))
             for i, (caption, pname) in enumerate((("READ", "Read"),)):
                 on, off = captioned("sw_" + caption.lower(), SWITCH_W, PAD_H, caption, SWITCH_GREY)
                 comps.append(button("Switch " + caption, index[pname], on, off, "%d %d %d %d" %
@@ -223,7 +233,11 @@ def main():
                 comps.append(button("Switch INVERT", index["Invert"], on, off, "%d %d %d %d" % (SWITCH_X, BUS_Y, SWITCH_W, PAD_H)))
         for x, pname in zip(xs, KNOBS[name]):
             p = index[pname]
-            comps.append(slot_entry(pname, knob_type(accent, p), p, x))
+            lacking = name == "LFO3" or pname == "Chorus"
+            comps.append(slot_entry(pname, knob_type(accent, p), p, x, dt2_only if lacking else None))
+        if name == "LFO3":
+            comps.append(value_label("Note", index["Model"], "23 %d 1238 60" % (SLOT_Y + 40), 34.0, "ffffffff",
+                                     "horizontallyCentred verticallyCentred", dt1_only))
         tabs.append(tab(name, n, comps))
 
     repl = [{"key": "Parameter %d" % i, "value": plist[i]["choices"]} for i in sorted(choice) if plist[i].get("choices")]
