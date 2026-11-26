@@ -40,7 +40,9 @@ What a first Digitakt changes:
   page send nothing (their values read "n/a"). LFO destinations it does not have (Bank, Filter Type, Env Reset,
   Base-Width routing, Key Tracking, Amp Sustain and Release, Chorus Send, Overdrive routing) send nothing either:
   the Digitakt keeps the destination it had.
-- LFO Speed and Depth go out at 128 steps (the first Digitakt takes no fine CC for them).
+- LFO Speed and Depth go out at 128 steps (the first Digitakt sends no fine CC for them, so DT Track sends it the
+  coarse value only).
+- One Digitakt at a time: with both plugged in, the audio and the MIDI may each pick a different one.
 
 ## Pages
 

@@ -3,9 +3,11 @@
 // CC numbers: Digitakt II manual OS 1.17, appendix B, as transcribed in Digitakt AI
 // Performer (docs/knowledge/digitakt-2.md, devices/digitakt2/cc.json: "verified": false,
 // only a few checked on a DT2). All go to the track's own channel.
-// The first Digitakt (cc1, kDestCodes1): every number below was read off a DT1 (OS 1.54) on
-// 2026-11-26 by turning its encoders (they send CC; mute 94 checked by sending it). It sends no
-// LSBs, so DT Track sends it the MSB only. It has no chorus and no LFO3: those send nothing.
+// The first Digitakt (cc1, kDestCodes1): AMP, the FX sends and both LFOs were read off a DT1
+// (OS 1.54) on 2026-11-26 by turning its encoders; mute 94 checked by sending it. SRC and FILTER
+// (the same numbers as on the Digitakt II) come from Performer's echo check of a DT1 (2026-10-30,
+// docs/hardware-notes.md). It sends no LSBs, so DT Track sends it the MSB only. It has no chorus
+// and no LFO3: those send nothing.
 //
 // When a value goes out (Dima's rule, 2026-11-25): only when it changes after load. The
 // current values become the baseline, without sending, after construction, state or
