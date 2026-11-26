@@ -56,9 +56,10 @@ int main()
         check(compute(kStreaming, true, -1, bit(0), 0, kDigitakt1).msg == kConnectedDt1 &&
                   compute(kStreaming, true, -1, bit(20), 0, kDigitakt1).msg == kConnectedDt1,
               "dt1: Main and Input are there");
-        check(sampleLine(10, bit(1), -1, nullptr, kDigitakt1) == "MIDI off: DT1 has 8 tracks" &&
+        check(sampleLine(10, bit(1), -1, nullptr, kDigitakt1) == "T9: unsupported on Digitakt 1" &&
+                  sampleLine(17, 0, -1, nullptr, kDigitakt1) == "T16: unsupported on Digitakt 1" &&
                   fits(sampleLine(17, 0, -1, nullptr, kDigitakt1)),
-              "dt1: MIDI to Track 9-16 is off, and says why");
+              "dt1: MIDI to Track 9-16 is off, and says it is unsupported");
     }
     check(compute(1, true, 0, bit(1), bit(1)).msg == kSearching, "not_streaming: no warnings while searching");
     bool round = true;

@@ -394,6 +394,28 @@ int main()
         for (int i = 0; i < p.e->numParams; ++i) none &= paramName(p.e, i) != "Mute";
         check(none, "no_mute: no Mute parameter");
     }
+    {
+        constexpr int kModelIdx = 63;
+        Plug p;
+        check(paramName(p.e, kModelIdx) == "Model" && p.e->dispatcher(p.e, effCanBeAutomated, kModelIdx, 0, nullptr, 0) == 0,
+              "model: a hidden parameter, not automatable");
+        dtb::testSetDevice(dtb::kDigitakt1);
+        clearAutomate();
+        p.process(2);
+        char text[64] = "";
+        p.e->dispatcher(p.e, effGetParamDisplay, kModelIdx, 0, text, 0);
+        check(p.e->getParameter(p.e, kModelIdx) == 1.0f && g_automate[kModelIdx] >= 1 && std::string(text) == "Not supported on Digitakt 1",
+              "model: 1 on a DT1, the host is told, the note names the device");
+        dtb::testSetDevice(dtb::kDigitakt2);
+        p.process(2);
+        check(p.e->getParameter(p.e, kModelIdx) == 0.0f, "model: 0 on a Digitakt II");
+        dtb::testSetDevice(dtb::kDigitakt1);
+        p.process(2);
+        dtb::testSetDevice(dtb::kNoDevice);
+        p.process(2);
+        check(p.e->getParameter(p.e, kModelIdx) == 0.0f, "model: 0 while no Digitakt is known");
+        dtb::testSetDevice(dtb::kDigitakt2);
+    }
 
     const int freq = ccIndex("f_freq");
     dtb::midi::Port* qPort = nullptr;   // the port of instance q below, read after q is gone

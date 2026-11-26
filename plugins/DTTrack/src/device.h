@@ -54,7 +54,7 @@ inline uint32_t pairsOf(Device d) { return d == kDigitakt1 ? dt1::kPairs : (1u <
 
 inline const char* deviceName(Device d)
 {
-    return d == kDigitakt1 ? "Digitakt" : d == kDigitakt2 ? "Digitakt II" : "Digitakt";
+    return d == kDigitakt1 ? "Digitakt 1" : d == kDigitakt2 ? "Digitakt II" : "Digitakt";
 }
 
 } // namespace dtb

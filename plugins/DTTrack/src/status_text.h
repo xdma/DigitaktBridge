@@ -114,7 +114,8 @@ inline std::string sampleLine(int midiChoice, uint32_t mask, int midiTrack, cons
         return line;
     }
     if (midiChoice == 1) return "MIDI off";
-    if (midiChoice >= 2 && midiChoice - 2 >= trackCount(dev)) return "MIDI off: DT1 has 8 tracks";
+    if (midiChoice >= 2 && midiChoice - 2 >= trackCount(dev))
+        return "T" + std::to_string(midiChoice - 1) + ": unsupported on " + deviceName(dev);
     const uint32_t t = mask & sources::kTracks;
     if (midiChoice == 0 && (t & (t - 1)) != 0) return "MIDI off: several tracks";
     return " ";

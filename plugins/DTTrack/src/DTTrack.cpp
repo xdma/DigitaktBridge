@@ -60,6 +60,7 @@ enum ParamIndex
     kFirstSrc = kAfterFrames,       // the source set: one on/off per Overbridge pair (source_set.h), touch only
     kAfterSrc = kFirstSrc + dtb::kNumSources,
     kMidi = kAfterSrc,              // which Digitakt track MIDI goes to: Auto, Off, Track 1-16
+    kModel,                         // display only: 1 with a first Digitakt (the skin hides what it lacks), else 0
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -118,12 +119,13 @@ public:
             for (int i = 1; i <= 16; ++i) midi.push_back("Track " + std::to_string(i));
             addParam(mpc::choiceParam("midi", "MIDI", midi, 0));
         }
+        addParam(displayParam("model", "Model", 1));   // an int, not a choice: the skin shows its text as is
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
 
         static_assert(kStatus == 28 && kRead == 30 && kFirstLfo3 == 31, "the skin and tests know these indices");
-        static_assert(kFirstFrame == 35 && kFirstSrc == 41 && kMidi == 62, "the skin and tests know these indices");
+        static_assert(kFirstFrame == 35 && kFirstSrc == 41 && kMidi == 62 && kModel == 63, "the skin and tests know these indices");
         static_assert(dtb::kNumSources == dtb::sources::kNumSources, "one toggle per Overbridge pair");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
         addProgram("Main", {0, 0, kDefaultExtraMs, 0});
@@ -159,7 +161,7 @@ public:
         ccValues(v);
         sender_.rebaseline(v);
         for (bool& p : notifyPending_) p = false;
-        shownStatus_ = shownSample_ = -1;   // tell the MPC both lines again ...
+        shownStatus_ = shownSample_ = shownModel_ = -1;   // tell the MPC both lines (and Model) again ...
         displayHold_ = kLoadHoldFrames;     // ... and once more after the MPC's load hold
     }
 
@@ -189,6 +191,11 @@ public:
         if (index == kStatus)
         {
             out = dtb::status::text(statusNow(playedMask(), currentMidiTrack(), dev));
+            return true;
+        }
+        if (index == kModel)   // shown by the skin only on a first Digitakt, where LFO3's knobs would be
+        {
+            out = std::string("Not supported on ") + dtb::deviceName(dev);
             return true;
         }
         if (index >= kFirstFrame && index < kAfterFrames)   // a retired frame parameter: no text
@@ -311,7 +318,7 @@ public:
         }
         if (displayHold_ > 0 && (displayHold_ -= n) <= 0)
         {
-            shownStatus_ = shownSample_ = -1;
+            shownStatus_ = shownSample_ = shownModel_ = -1;
             for (int& v : toldSrc_) v = -1;
         }
         const int status = dtb::status::code(statusNow(mask, channel, dev));
@@ -329,6 +336,14 @@ public:
             set(kStatus, (float) status);
             notifyHostParameterChanged(kStatus);
             shownStatus_ = status;
+            ++told;
+        }
+        const int model = dev == dtb::kDigitakt1 ? 1 : 0;   // (none known yet: the Digitakt II's full screen)
+        if (model != shownModel_ && told < kMaxNotifications)
+        {
+            set(kModel, (float) model);
+            notifyHostParameterChanged(kModel);
+            shownModel_ = model;
             ++told;
         }
         if (sampleKey != shownSample_ && told < kMaxNotifications)
@@ -458,6 +473,7 @@ private:
     dtb::cc::Sender sender_;
     bool notifyPending_[dtb::cc::kCount] = {};   // set from the Digitakt, not yet told to the MPC
     int shownStatus_ = -1, shownSample_ = -1;    // what the MPC was last told the text lines are
+    int shownModel_ = -1;                        // ... and Model
     int displayHold_ = 0;
     int lastRead_ = -1;
     dtb::StreamReader reader_;
