@@ -4,7 +4,7 @@ set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$here/../build/tests"
 mkdir -p "$out"
-for t in test_device test_sources test_status test_reader test_sysex test_midi test_notes test_cc test_plugin; do
+for t in test_device test_sources test_volume_link test_status test_reader test_sysex test_midi test_notes test_cc test_plugin; do
   extra=""
   [ "$t" = test_midi ] && extra="$here/../src/midi.cpp $here/../src/alsa_dl.cpp"
   [ "$t" = test_plugin ] && extra="$here/../src/DTTrack.cpp $here/../src/bridge.cpp -I $here/../../../deps/mpc-plugin-sdk/framework"

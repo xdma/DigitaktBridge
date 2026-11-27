@@ -109,8 +109,8 @@ for tab in tabs:
     if name == "MAIN":
         bound = sorted(bound_param(b) for b in buttons)
         want = sorted(list(range(index["Src Main"], index["Src Input"] + 1)) +
-                      [index["Src Main"], index["Src Input"], index["Read"]])
-        check(bound == want, "MAIN: 21 source pads (MAIN and INPUT twice: one per model) and Read as buttons (no Mute)")
+                      [index["Src Main"], index["Src Input"], index["Read"], index["Global"]])
+        check(bound == want, "MAIN: 21 source pads (MAIN and INPUT twice: one per model), Read and Global as buttons")
         lines = sorted(bound_param(l) for l in labels)
         check(lines == sorted([index["Status"], index["Sample"]]), "MAIN: the status and sample lines")
     else:

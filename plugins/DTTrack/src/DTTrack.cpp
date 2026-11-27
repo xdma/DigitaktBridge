@@ -15,6 +15,7 @@
 //
 // Parameters:
 //   Volume   output gain (dB). Parameter 0, so the MPC's load-time nudge is harmless.
+//   Global   on (default): Volume is shared with every instance whose Global is on (volume_link.h).
 //   Source   which Overbridge pair to play: Main, Track 1-16, Delay, Reverb, Chorus, Input.
 //   Extra    safety latency on top of the automatic minimum (ms). Raise it if you hear clicks.
 //   Transpose  semitones added to notes from the MPC track (60 = the sample's own pitch).
@@ -34,6 +35,7 @@
 #include "cc_params.h"
 #include "source_set.h"
 #include "status_text.h"
+#include "volume_link.h"
 
 #include <atomic>
 #include <cmath>
@@ -61,6 +63,7 @@ enum ParamIndex
     kAfterSrc = kFirstSrc + dtb::kNumSources,
     kMidi = kAfterSrc,              // which Digitakt track MIDI goes to: Auto, Off, Track 1-16
     kModel,                         // display only: 1 with a first Digitakt (the skin hides what it lacks), else 0
+    kGlobal,                        // GLOBAL: Volume shared with the other instances whose Global is on
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -120,17 +123,22 @@ public:
             addParam(mpc::choiceParam("midi", "MIDI", midi, 0));
         }
         addParam(displayParam("model", "Model", 1));   // an int, not a choice: the skin shows its text as is
+        mpc::Param global = mpc::boolParam("global", "Global", true);
+        global.automatable = false;
+        addParam(global);
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
 
         static_assert(kStatus == 28 && kRead == 30 && kFirstLfo3 == 31, "the skin and tests know these indices");
-        static_assert(kFirstFrame == 35 && kFirstSrc == 41 && kMidi == 62 && kModel == 63, "the skin and tests know these indices");
+        static_assert(kFirstFrame == 35 && kFirstSrc == 41 && kMidi == 62 && kModel == 63 && kGlobal == 64,
+                      "the skin and tests know these indices");
         static_assert(dtb::kNumSources == dtb::sources::kNumSources, "one toggle per Overbridge pair");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
         addProgram("Main", {0, 0, kDefaultExtraMs, 0});
 
         slot_ = dtb::acquire();
+        dtb::link::join();
         midi_ = dtb::midi::acquire();
         int v[dtb::cc::kCount];
         ccValues(v);
@@ -143,6 +151,7 @@ public:
         notes_.allOff(sink);   // (the host no longer processes: this thread may use the port)
         dtb::midi::release(midi_);
         dtb::release(slot_);
+        dtb::link::leave();
     }
 
     void prepare(double sampleRate, int maxBlockSize) override
@@ -157,6 +166,7 @@ public:
     {
         reader_.reset();
         gain_ = dbToGain(get(kVolume));
+        link_.baseline(get(kVolume));
         int v[dtb::cc::kCount];
         ccValues(v);
         sender_.rebaseline(v);
@@ -181,6 +191,11 @@ public:
         else if (index >= kFirstSrc && index < kAfterSrc && plain >= 0.5f)
             applyMask(dtb::sources::turnOn(currentMask(), index - kFirstSrc));
     }
+
+    // A one-byte extra state, only so that a state load reaches loadExtraState() (the SDK skips it for an
+    // empty one): a loaded instance's Volume wins over the GLOBAL group (volume_link.h).
+    void saveExtraState(std::vector<uint8_t>& out) override { out.push_back(1); }
+    void loadExtraState(const uint8_t*, size_t) override { link_.markLoaded(); }
 
     // Bipolar controls read as -64..63 (hi-res: -64.0..63.9), like on the Digitakt.
     bool formatValue(int index, float plain, std::string& out) override
@@ -355,6 +370,21 @@ public:
             shownSample_ = sampleKey;
             ++told;
         }
+        // GLOBAL (volume_link.h). Not during the load hold: the MPC writes the loaded values again then.
+        if (displayHold_ > 0) link_.baseline(get(kVolume));
+        else
+        {
+            const dtb::link::VolumeLink::Action a = link_.step(getBool(kGlobal), get(kVolume), dtb::link::read());
+            if (a.publish) dtb::link::publish(a.value);
+            if (a.adopt && told < kMaxNotifications)
+            {
+                set(kVolume, a.value);
+                notifyHostParameterChanged(kVolume);
+                link_.adopted(get(kVolume));
+                ++told;
+            }
+        }
+
         float* outs[2] = {outL, outR};
         float targetGain = dbToGain(get(kVolume));
 #ifdef DTTRACK_TEST_INVERT
@@ -480,6 +510,7 @@ private:
     int lastRead_ = -1;
     dtb::StreamReader reader_;
     float gain_ = 1.0f;
+    dtb::link::VolumeLink link_;
     std::atomic<int> lastLegacySource_{1};  // the legacy Source as last seen (its default: Track 1)
     int toldSrc_[dtb::kNumSources] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 };

@@ -166,6 +166,69 @@ void loadChunk(Plug& p, const std::vector<uint8_t>& c)
     p.e->dispatcher(p.e, effSetChunk, 0, (VstIntPtr) c.size(), (void*) c.data(), 0);
 }
 
+// ---- GLOBAL (64): Volume shared by the linked instances (volume_link.h)
+constexpr int kGlobalIdx = 64;
+constexpr int kHoldBlocks = 22050 / kBlock + 2;   // past the load hold
+float volumeOf(Plug& p) { return p.e->getParameter(p.e, 0) * 46.0f - 40.0f; }
+void setVolume(Plug& p, float dB) { p.e->setParameter(p.e, 0, (dB + 40.0f) / 46.0f); }
+bool near(float a, float b) { return std::fabs(a - b) < 0.06f; }
+
+void testGlobalVolume()
+{
+    Plug a, b;
+    check(paramName(a.e, kGlobalIdx) == "Global" && a.e->getParameter(a.e, kGlobalIdx) >= 0.5f &&
+          a.e->dispatcher(a.e, effCanBeAutomated, kGlobalIdx, 0, nullptr, 0) == 0,
+          "global_param: Global at 64, on by default, not automatable");
+    a.process(kHoldBlocks);
+    b.process(kHoldBlocks);
+    clearAutomate();
+    setVolume(a, -10.0f);
+    a.process();
+    b.process();
+    check(near(volumeOf(b), -10.0f) && g_automate[0] == 1, "global_follow: Volume on A moves B and tells the host");
+    a.process(5);
+    b.process(5);
+    check(near(volumeOf(a), -10.0f) && g_automate[0] == 1, "global_settled: nothing bounces back");
+
+    Plug c;
+    c.e->setParameter(c.e, kGlobalIdx, 0.0f);
+    c.process(kHoldBlocks);
+    setVolume(a, -5.0f);
+    a.process();
+    b.process();
+    c.process();
+    check(near(volumeOf(b), -5.0f) && near(volumeOf(c), 0.0f), "global_off: an instance with Global off keeps its Volume");
+
+    Plug d;
+    d.process(kHoldBlocks);
+    check(near(volumeOf(d), -5.0f), "global_new: a new instance takes the group value");
+
+    // The MPC's prepare nudge of parameter 0 (to 1.0 and straight back) stays local.
+    const float prev = a.e->getParameter(a.e, 0);
+    a.e->setParameter(a.e, 0, 1.0f);
+    a.e->setParameter(a.e, 0, prev);
+    a.process();
+    b.process();
+    check(near(volumeOf(a), -5.0f) && near(volumeOf(b), -5.0f), "global_nudge: parameter 0's nudge reaches no one");
+
+    // A project load: the saved Volume wins over the group.
+    std::vector<uint8_t> saved;
+    {
+        Plug e;   // (never processed: it publishes nothing)
+        setVolume(e, 2.0f);
+        saved = saveChunk(e);
+    }
+    loadChunk(b, saved);
+    for (int i = 0; i < kHoldBlocks; ++i) { a.process(); b.process(); d.process(); }
+    check(near(volumeOf(b), 2.0f) && near(volumeOf(a), 2.0f) && near(volumeOf(d), 2.0f),
+          "global_load: a loaded instance's saved Volume wins, the others follow");
+
+    // A program change (program 0 sets Volume 0 dB): the linked instance takes the group value back.
+    a.e->dispatcher(a.e, effSetProgram, 0, 0, nullptr, 0);
+    for (int i = 0; i < kHoldBlocks; ++i) { a.process(); b.process(); }
+    check(near(volumeOf(a), 2.0f) && near(volumeOf(b), 2.0f), "global_program: a program change adopts the group value");
+}
+
 void testSourceSet()
 {
     {
@@ -590,6 +653,7 @@ int main()
     check(released, "unload releases a held note");
 
     testSourceSet();
+    testGlobalVolume();
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }
