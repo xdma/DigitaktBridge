@@ -379,3 +379,29 @@ Screen follows the model, MUTE removed (same day; design `docs/superpowers/specs
   entries as soon as the plugin sets Model: the visibility is re-evaluated live, no reload.
 - Two Buttons on the same parameter (MAIN and INPUT: one per model, at different places) both work and redraw
   together (Dima checked MAIN exclusivity and INPUT on the DT1).
+
+## Step 13: levels, make-up gain and GLOBAL (2026-11-27)
+
+Dima: at Volume 0 dB the loudest track (a kick) reached about a third of the MPC mixer meter's range below 0 dB,
+on the DT1 and the DT2 alike. `dtrec 10` on the MPC (DT1, Dima's pattern, no DT Track loaded; `analyze_rec.py`
+now reads the DT1's 12-channel layout and prints dBFS):
+
+| Pair | Peak dBFS | RMS dBFS |
+| --- | --- | --- |
+| Main | -5.5 | -17.4 |
+| Track 1 (kick) | -15.1 | -27.8 |
+| Track 2 | -20.0 | -40.0 |
+| Track 6 | -22.4 | -44.3 |
+| Track 8 | -20.0 | -27.8 |
+| sum of tracks | -12.4 | -25.1 |
+
+The track outputs leave the Digitakt before its master section: ~7-10 dB below Main. DT Track now adds
+`kMakeupDb` = +9 dB to every source set except Main (kick ~ -6 dBFS, sum of tracks ~ -3.4 dBFS at Volume 0 dB);
+Main stays at the Digitakt's level (+9 would take it to +3.5 dBFS).
+
+GLOBAL (`volume_link.h`): one process-wide {serial, value} word shared by the instances with Global on. Changes
+are watched in `process()` only, because the MPC nudges parameter 0 (Volume) on every prepare. A loaded state
+publishes its saved Volume (a one-byte extra state makes the SDK call `loadExtraState()`, which it skips for an
+empty one); new instances, program changes and switching Global on adopt the group's value; the last instance
+out clears it.
+

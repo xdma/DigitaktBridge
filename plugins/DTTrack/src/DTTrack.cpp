@@ -14,7 +14,8 @@
 //     -> volume -> outputs 1/2
 //
 // Parameters:
-//   Volume   output gain (dB). Parameter 0, so the MPC's load-time nudge is harmless.
+//   Volume   output gain (dB). Parameter 0, so the MPC's load-time nudge is harmless. Tracks, FX returns
+//            and Input get kMakeupDb on top (they leave the Digitakt before its master section).
 //   Global   on (default): Volume is shared with every instance whose Global is on (volume_link.h).
 //   Source   which Overbridge pair to play: Main, Track 1-16, Delay, Reverb, Chorus, Input.
 //   Extra    safety latency on top of the automatic minimum (ms). Raise it if you hear clicks.
@@ -71,10 +72,20 @@ enum ParamIndex
 };
 
 constexpr float kDefaultExtraMs = 4.0f;
+// Make-up gain for everything but Main (docs/feasibility.md step 13): the Overbridge track outputs come
+// before the Digitakt's master section, ~10 dB below Main (DT1: kick -15 dBFS peak, Main -5.5). +9 dB puts
+// a kick near -6 dBFS at Volume 0 dB; Main already sits there and gets none.
+constexpr float kMakeupDb = 9.0f;
 constexpr int kMaxNotifications = 24;     // parameter changes told to the MPC per block (Kolo's finding)
 constexpr int kLoadHoldFrames = 22050;    // after a load the MPC keeps the saved display values this long   // margin to underruns was only 2.5-3 ms at 2 ms
 
-float dbToGain(float dB) { return dB <= -40.0f ? 0.0f : std::pow(10.0f, dB / 20.0f); }
+// Volume (dB) to gain; -40 dB on the knob is silence. Main plays at the Digitakt's own level, the rest with
+// kMakeupDb.
+float dbToGain(float dB, uint32_t mask)
+{
+    if (dB <= -40.0f) return 0.0f;
+    return std::pow(10.0f, (dB + (mask == dtb::sources::kMain ? 0.0f : kMakeupDb)) / 20.0f);
+}
 
 } // namespace
 
@@ -165,7 +176,7 @@ public:
     void reset() override
     {
         reader_.reset();
-        gain_ = dbToGain(get(kVolume));
+        gain_ = dbToGain(get(kVolume), playedMask());
         link_.baseline(get(kVolume));
         int v[dtb::cc::kCount];
         ccValues(v);
@@ -386,7 +397,7 @@ public:
         }
 
         float* outs[2] = {outL, outR};
-        float targetGain = dbToGain(get(kVolume));
+        float targetGain = dbToGain(get(kVolume), mask);
 #ifdef DTTRACK_TEST_INVERT
         if (getBool(kInvert)) targetGain = -targetGain;
 #endif
