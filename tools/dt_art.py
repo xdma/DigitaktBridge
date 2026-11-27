@@ -43,7 +43,7 @@ PAGES = [
 
 DIGIT_SIZE = 28
 WORD_SIZE = 22
-CAPTIONS = [str(n) for n in range(1, 17)] + ["MAIN", "DELAY", "REVERB", "CHORUS", "INPUT", "MUTE", "READ"]
+CAPTIONS = [str(n) for n in range(1, 17)] + ["MAIN", "DELAY", "REVERB", "CHORUS", "INPUT", "GLOBAL", "READ"]
 
 
 def caption_spec(text):

@@ -57,7 +57,8 @@ Q-Links turn the four knobs at the bottom of the page.
 | --- | --- |
 | Pads 1–16, MAIN, DELAY, REVERB, CHORUS, INPUT | The sources: any set of the Digitakt's Overbridge pairs, summed. Tap to turn one on or off (touch only: not on Q-Links, not automated). MAIN holds every track already, so it is exclusive: MAIN on turns the others off, any other on turns MAIN off |
 | READ | Reads the sample names from the Digitakt again (press it after changing a sample or kit there) |
-| Volume | Output gain, dB (the sum is not scaled: Volume sets the level) |
+| GLOBAL | On (default): this instance's Volume is shared with every other DT Track whose GLOBAL is on. Turn Volume on any of them and the others follow; switching GLOBAL on takes the group's value. Off: its own Volume. A loaded project keeps its saved Volume. Automating Volume on a linked instance moves them all |
+| Volume | Output gain, dB (the sum is not scaled: Volume sets the level). Tracks, FX returns and Input get +9 dB on top, so 0 dB is about as loud as the Digitakt's Main (which leaves the Digitakt after its master section and gets none) |
 | Extra | Safety latency on top of the automatic minimum, ms (default 4). Raise it if you hear clicks. All instances use the largest Extra any of them has |
 | Transpose | Semitones added to notes from the MPC track. Note 60 plays the sample at its own pitch |
 | MIDI | Which Digitakt track the notes, Transpose, and the knobs' CCs go to. Auto: the one track that is on (with two or more tracks on, none). Off: none. Track 1–16: that track, whatever is on |

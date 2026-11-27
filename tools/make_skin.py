@@ -4,7 +4,7 @@ plugins/DTTrack/skins/, which build.py copies as is.
 
 The skin is written directly (no gen_ui): eight tabs, each a 1280 x 628 background with the title baked in
 (tools/dt_art.py), the bottom row of four knob slots (the Q-Link bank), and on MAIN the 21 source pads plus
-MUTE and READ and the two text lines. What the Live III does and does not do, measured on 2026-11-25
+READ and GLOBAL and the two text lines. What the Live III does and does not do, measured on 2026-11-25
 (docs/feasibility.md step 11): images are drawn at their native size; Labels of type "Text" are not drawn
 (every fixed text is baked into the pictures); a Label over a Button swallows the touch (pads are plain
 Buttons with their caption in the picture); a RotatingImage knob over a ring film strip bound to the same
@@ -159,7 +159,7 @@ def main():
     index = {n: i for i, n in enumerate(names)}
     if len(index) != len(names):
         sys.exit("parameter names are not unique")
-    needed = [n for page in KNOBS.values() for n in page] + ["Status", "Sample", "Read", "Model", "Src Main", "Src Input", "MIDI"]
+    needed = [n for page in KNOBS.values() for n in page] + ["Status", "Sample", "Read", "Model", "Src Main", "Src Input", "MIDI", "Global"]
     missing = [n for n in needed if n not in index]
     if missing:
         sys.exit("no parameter named %s in params.json" % missing)
@@ -229,7 +229,7 @@ def main():
                     comps.append(button("Bus %s DT1" % caption, first + s, on, off, "%d %d %d %d" %
                                         (PAD_X + (1 if s else 0) * (BUS_W + GAP), PAD_Y + PAD_H + GAP, BUS_W, PAD_H),
                                         dt1_only))
-            for i, (caption, pname) in enumerate((("READ", "Read"),)):
+            for i, (caption, pname) in enumerate((("READ", "Read"), ("GLOBAL", "Global"))):
                 on, off = captioned("sw_" + caption.lower(), SWITCH_W, PAD_H, caption, SWITCH_GREY)
                 comps.append(button("Switch " + caption, index[pname], on, off, "%d %d %d %d" %
                                     (SWITCH_X, PAD_Y + i * (PAD_H + GAP), SWITCH_W, PAD_H)))

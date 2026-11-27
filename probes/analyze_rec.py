@@ -17,8 +17,29 @@ sr = struct.unpack('<I', raw[24:28])[0]
 data = np.frombuffer(raw[44:], dtype='<f4').reshape(-1, ch)
 print(f"{data.shape[0]} frames, {ch} ch, {sr} Hz, {data.shape[0] / sr:.2f} s")
 
-names = ["Main"] + [f"Track{t:02d}" for t in range(1, 17)] + ["Delay", "Reverb", "Chorus", "Input"]
-pairs = {n: data[:, 2 * i:2 * i + 2] for i, n in enumerate(names)}
+if ch == 12:
+    # A Digitakt (1): Main L/R, Track 1-8 mono, Input L/R. Mono tracks are shown as pairs (L = R).
+    names = ["Main"] + [f"Track{t:02d}" for t in range(1, 9)] + ["Input"]
+    cols = [(0, 1)] + [(2 + t, 2 + t) for t in range(8)] + [(10, 11)]
+else:
+    names = ["Main"] + [f"Track{t:02d}" for t in range(1, 17)] + ["Delay", "Reverb", "Chorus", "Input"]
+    cols = [(2 * i, 2 * i + 1) for i in range(len(names))]
+pairs = {n: data[:, list(c)] for n, c in zip(names, cols)}
+
+
+def dbfs(x):
+    return 20 * np.log10(max(float(x), 1e-12))
+
+
+# Levels: what DT Track plays at Volume 0 dB before any make-up gain.
+print("levels (dBFS):      peak     rms")
+for n, x in pairs.items():
+    if np.abs(x).max() > 1e-4:
+        print(f"  {n:8s}        {dbfs(np.abs(x).max()):7.1f} {dbfs(np.sqrt((x ** 2).mean())):7.1f}")
+_tr = [pairs[n] for n in names if n.startswith("Track") and np.abs(pairs[n]).max() > 1e-4]
+if _tr:
+    _sum = sum(_tr)
+    print(f"  sum of tracks   {dbfs(np.abs(_sum).max()):7.1f} {dbfs(np.sqrt((_sum ** 2).mean())):7.1f}")
 
 active = [n for n, x in pairs.items() if np.abs(x).max() > 1e-4]
 print("active:", active)
