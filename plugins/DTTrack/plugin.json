@@ -10,8 +10,8 @@
   "category": "Synth",
   "file32": "VST/dt-track-arm32.so",
   "file64": "VST/dt-track-arm64.so",
-  "description": "DT Track: plays one Digitakt II track (Overbridge over USB) on an MPC track.",
+  "description": "DT Track: plays a Digitakt II or first Digitakt's tracks live over USB (Overbridge) on an MPC track, each with its own MPC effects.",
   "author": "Shostak",
-  "url": "",
+  "url": "https://github.com/xdma/DigitaktBridge",
   "license": "GPL-3.0-or-later"
 }
