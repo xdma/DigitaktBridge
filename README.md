@@ -9,6 +9,8 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
 - Play the Digitakt track from the MPC's pads, keyboard and sequencer, and shape its sound with the Q-Links: the
   plugin's pages mirror the Digitakt's sections (SRC, FLTR, AMP, FX, LFO1–3).
 - Turning the Digitakt's encoders moves the plugin's knobs too.
+- Coming next: the **Syntakt**, the **Digitone** and the **Analog Heat** (the Overbridge devices the author has
+  to test with).
 - Several instances share one USB connection. The USB thread takes about 8 % of one CPU core, and each extra
   instance costs very little.
 
@@ -94,7 +96,7 @@ Every page and control is described in the **[plugin manual](plugins/DTTrack/REA
   played on the MPC also has the USB MIDI trip on top.
 - DT Track cannot read the Digitakt's current settings, so a knob may jump the first time you turn it.
 - No audio from the MPC to the Digitakt.
-- Only the Digitakt II and the first Digitakt; no other Overbridge devices.
+- Only the Digitakt II and the first Digitakt for now; Syntakt, Digitone and Analog Heat support is planned.
 - One Digitakt at a time.
 
 ## Build from source
