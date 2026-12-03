@@ -71,11 +71,22 @@ FIFO per file (10 s each, allocated at take start on the capture thread) every 1
 the FIFOs into the files. If the capture falls behind the ring or a FIFO overflows, the take goes on with
 silence in the gap and the status line says so after the take.
 
-**Files.** `<internal drive>/DT Track Recordings/<YYYY-MM-DD HH-MM-SS>/<name>.wav`, WAV 48 kHz 24-bit
+**Where.** A `Drive` choice on MAIN: `Auto`, `Internal`, `External 1`, `External 2` (Dima has an internal
+drive and a 1 TB SSD and wants takes on the SSD; the MPC has no folder picker for plugins and the skin no
+text input, so a drive choice is what fits). Measured on the MPC (2026-12-03): Internal = `/nvme`
+(exFAT "MPC User", 80 GB); external drives are mounted at `/media/<volume id>` (the SSD:
+`/media/B6BF-BDE0`, exFAT, 954 GB, rw, noexec); `/synths` ("MPC Content") is read-only and never used.
+External N = the Nth writable mount under `/media`, sorted by path. `Auto` (default) = the external drive
+with the most free space, else Internal. A text line next to it says where the next take goes
+(`-> B6BF-BDE0 898 GB free`, or `-> no drive`). The drive list is re-read at each take start and every
+few seconds off the audio thread. Drive is saved per instance but linked across instances like ALL (one
+take, one folder). *(call)*
+
+**Files.** `<drive>/DT Track Recordings/<YYYY-MM-DD HH-MM-SS>/<name>.wav`, WAV 48 kHz 24-bit
 stereo, header updated every few seconds and at the end (a crash leaves a readable file). Name from the
 sources: `T01`, `T01+T03`, `Main`, `Delay`; with the MIDI track's sample name when there is one
-(`T01 Kick`); a repeated name gets ` (2)`. *(call)* The exact drive folder is checked on the MPC (the
-MPC browser's internal drive); desktop builds write under `$DTTRACK_REC_DIR` or the temp folder.
+(`T01 Kick`); a repeated name gets ` (2)`. *(call)* Desktop builds write under `$DTTRACK_REC_DIR` or the
+temp folder.
 
 **Status line** (status_text.h, new codes appended): while recording `REC 1:23 x5` (time, files); after a
 take `Saved 5 files` for 10 s; on errors `REC: disk full` / `REC: gap in take` / `REC: cannot write`.
