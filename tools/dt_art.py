@@ -43,17 +43,22 @@ PAGES = [
 
 DIGIT_SIZE = 28
 WORD_SIZE = 22
-CAPTIONS = [str(n) for n in range(1, 17)] + ["MAIN", "DELAY", "REVERB", "CHORUS", "INPUT", "GLOBAL", "READ", "REC", "ALL", "INT"]
+CAPTIONS = [str(n) for n in range(1, 17)] + ["MAIN", "DELAY", "REVERB", "CHORUS", "INPUT", "GLOBAL", "READ", "REC", "ALL", "DRIVE EXT", "DRIVE INT"]
 
 
 def caption_spec(text):
     return (text, "SemiBold", DIGIT_SIZE if text.isdigit() else WORD_SIZE)
 
 
+# MAIN's RECORD section: one frame around REC, ALL, the drive switch and the REC line (pixels, 1280 x 628).
+REC_PANEL = (36, 354, 1124, 92)
+REC_TITLE = ("RECORD", "SemiBold", 20)
+
+
 def text_specs():
     """Every text the skin bakes in, for one raster.text_masks() call."""
-    return ([("DT Track", "Bold", 48), ("by Shostak", "Regular", 18)] + [(t, "SemiBold", 22) for t, _, _ in PAGES] +
-            [caption_spec(c) for c in CAPTIONS])
+    return ([("DT Track", "Bold", 48), ("by Shostak", "Regular", 18), REC_TITLE] +
+            [(t, "SemiBold", 22) for t, _, _ in PAGES] + [caption_spec(c) for c in CAPTIONS])
 
 
 # ---- knob
@@ -248,4 +253,10 @@ def background(tab, masks):
     draw_mask(c, masks[("DT Track", "Bold", 48)], 36, 56, "#ffffff")
     draw_mask(c, masks[(tab, "SemiBold", 22)], 40, 94, "#f2f2f2", 0.8)
     draw_mask(c, masks[("by Shostak", "Regular", 18)], 1150 if tab == "MAIN" else 1250, 614, "#9a9a9c", anchor="right")
+    if tab == "MAIN":
+        x, y, w, h = REC_PANEL
+        c.rect(x, y, w, h, "#4a4a4f", radius=12)
+        c.rect(x + 2, y + 2, w - 4, h - 4, "#18181b", radius=10.5)
+        title = masks[REC_TITLE]
+        draw_mask(c, title, x + 20, y + h / 2.0 + title.baseline - title.h / 2.0, RED)
     return c

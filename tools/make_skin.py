@@ -4,7 +4,7 @@ plugins/DTTrack/skins/, which build.py copies as is.
 
 The skin is written directly (no gen_ui): eight tabs, each a 1280 x 628 background with the title baked in
 (tools/dt_art.py), the bottom row of four knob slots (the Q-Link bank), and on MAIN the 21 source pads plus
-READ, GLOBAL, REC, ALL, INT and the three text lines. What the Live III does and does not do, measured on 2026-11-25
+READ, GLOBAL, the RECORD section (REC, ALL, the drive switch, the REC line) and the status lines. What the Live III does and does not do, measured on 2026-11-25
 (docs/feasibility.md step 11): images are drawn at their native size; Labels of type "Text" are not drawn
 (every fixed text is baked into the pictures); a Label over a Button swallows the touch (pads are plain
 Buttons with their caption in the picture); a RotatingImage knob over a ring film strip bound to the same
@@ -56,6 +56,7 @@ BUS_Y, BUS_W = 288, 186
 SWITCH_X, SWITCH_W = 1048, 120
 BUSES = [("MAIN", 0), ("DELAY", 17), ("REVERB", 18), ("CHORUS", 19), ("INPUT", 20)]
 SWITCH_GREY = "#9a9a9c"
+REC_X, DRIVE_W = 160, 170   # the RECORD section: REC after the title, the drive switch wider for its word
 
 
 def argb(hexcol, alpha="ff"):
@@ -233,22 +234,27 @@ def main():
                 on, off = captioned("sw_" + caption.lower(), SWITCH_W, PAD_H, caption, SWITCH_GREY)
                 comps.append(button("Switch " + caption, index[pname], on, off, "%d %d %d %d" %
                                     (SWITCH_X, PAD_Y + i * (PAD_H + GAP), SWITCH_W, PAD_H)))
-            # REC (recorder.h): REC under GLOBAL, ALL under REC, INT left of ALL, the REC line left of INT.
-            # In the null-test build INVERT takes INT's place.
-            rec_row = BUS_Y + PAD_H + GAP
+            # RECORD section (recorder.h), framed in the background: REC, ALL, the drive switch (its caption
+            # says which drive: DRIVE EXT off, DRIVE INT on), then the REC line. In the null-test build INVERT
+            # takes REC's old place in the switch column.
+            px, py, pw, ph = dt_art.REC_PANEL
+            by = py + (ph - PAD_H) // 2
             on, off = captioned("sw_rec", SWITCH_W, PAD_H, "REC", dt_art.RED)
-            comps.append(button("Switch REC", index["Rec"], on, off, "%d %d %d %d" % (SWITCH_X, BUS_Y, SWITCH_W, PAD_H)))
+            comps.append(button("Switch REC", index["Rec"], on, off, "%d %d %d %d" % (REC_X, by, SWITCH_W, PAD_H)))
             on, off = captioned("sw_all", SWITCH_W, PAD_H, "ALL", dt_art.RED)
-            comps.append(button("Switch ALL", index["Rec All"], on, off, "%d %d %d %d" % (SWITCH_X, rec_row, SWITCH_W, PAD_H)))
-            int_x = SWITCH_X - SWITCH_W - 14   # 914: clear of the bus row's INPUT pad (ends at 1022)
+            comps.append(button("Switch ALL", index["Rec All"], on, off,
+                                "%d %d %d %d" % (REC_X + SWITCH_W + GAP, by, SWITCH_W, PAD_H)))
+            drive_x = REC_X + 2 * (SWITCH_W + GAP)
+            png("sw_drive_int.png", dt_art.pad(DRIVE_W, PAD_H, False, SWITCH_GREY, masks[dt_art.caption_spec("DRIVE INT")]))
+            png("sw_drive_ext.png", dt_art.pad(DRIVE_W, PAD_H, False, SWITCH_GREY, masks[dt_art.caption_spec("DRIVE EXT")]))
+            comps.append(button("Switch DRIVE", index["Rec Int"], "sw_drive_int.png", "sw_drive_ext.png",
+                                "%d %d %d %d" % (drive_x, by, DRIVE_W, PAD_H)))
+            line_x = drive_x + DRIVE_W + 20
+            comps.append(value_label("Rec Line", index["Rec Line"], "%d %d %d 40" % (line_x, py + (ph - 40) // 2,
+                                                                                   px + pw - 16 - line_x), 24.0, "ffffffff"))
             if into_build:
                 on, off = captioned("sw_invert", SWITCH_W, PAD_H, "INVERT", SWITCH_GREY)
-                comps.append(button("Switch INVERT", index["Invert"], on, off, "%d %d %d %d" % (int_x, rec_row, SWITCH_W, PAD_H)))
-            else:
-                on, off = captioned("sw_int", SWITCH_W, PAD_H, "INT", SWITCH_GREY)
-                comps.append(button("Switch INT", index["Rec Int"], on, off, "%d %d %d %d" % (int_x, rec_row, SWITCH_W, PAD_H)))
-            comps.append(value_label("Rec Line", index["Rec Line"], "%d %d %d 40" % (PAD_X, rec_row + 10, int_x - 12 - PAD_X),
-                                     24.0, "ffffffff"))
+                comps.append(button("Switch INVERT", index["Invert"], on, off, "%d %d %d %d" % (SWITCH_X, BUS_Y, SWITCH_W, PAD_H)))
         for x, pname in zip(xs, KNOBS[name]):
             p = index[pname]
             lacking = name == "LFO3" or pname == "Chorus"

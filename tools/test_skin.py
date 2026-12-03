@@ -116,10 +116,17 @@ for tab in tabs:
         lines = sorted(bound_param(l) for l in labels)
         check(lines == sorted([index["Status"], index["Sample"], index["Rec Line"]]), "MAIN: the status, sample and REC lines")
         at = {bound_param(b): rect(b["bounds"]["bounds"]) for b in buttons}
-        check(at.get(index["Rec"]) == (1048, 288, 120, 60) and at.get(index["Rec All"]) == (1048, 360, 120, 60) and
-              at.get(index["Rec Int"]) == (914, 360, 120, 60), "MAIN: REC under GLOBAL, ALL under it, INT left of ALL")
+        panel = (36, 354, 1124, 92)
+        inside = lambda r: panel[0] < r[0] and r[0] + r[2] < panel[0] + panel[2] and panel[1] < r[1] and r[1] + r[3] < panel[1] + panel[3]
         rl = [rect(l["bounds"]["bounds"]) for l in labels if bound_param(l) == index["Rec Line"]]
-        check(rl == [(44, 370, 858, 40)], "MAIN: the REC line left of INT")
+        group = [at.get(index["Rec"]), at.get(index["Rec All"]), at.get(index["Rec Int"])] + rl
+        check(all(r and inside(r) for r in group) and len(rl) == 1,
+              "MAIN: REC, ALL, the drive switch and the REC line inside the RECORD frame")
+        check(group[0][0] < group[1][0] < group[2][0] < rl[0][0] if all(group) and rl else False,
+              "MAIN: in order REC, ALL, drive, REC line")
+        drive = [b for b in buttons if bound_param(b) == index["Rec Int"]]
+        check(len(drive) == 1 and drive[0]["componentData"]["data"]["onImage"] == "sw_drive_int.png" and
+              drive[0]["componentData"]["data"]["offImage"] == "sw_drive_ext.png", "MAIN: the drive switch shows DRIVE INT / DRIVE EXT")
         rec_params = {index["Rec"], index["Rec All"], index["Rec Int"], index["Rec Line"]}
         mine = [e for e in comps[1:] if bound_param(e) in rec_params]
         rest = [e for e in comps[1:] if e not in mine]
