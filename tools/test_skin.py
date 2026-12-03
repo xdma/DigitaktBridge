@@ -109,10 +109,30 @@ for tab in tabs:
     if name == "MAIN":
         bound = sorted(bound_param(b) for b in buttons)
         want = sorted(list(range(index["Src Main"], index["Src Input"] + 1)) +
-                      [index["Src Main"], index["Src Input"], index["Read"], index["Global"]])
-        check(bound == want, "MAIN: 21 source pads (MAIN and INPUT twice: one per model), Read and Global as buttons")
+                      [index["Src Main"], index["Src Input"], index["Read"], index["Global"],
+                       index["Rec"], index["Rec All"], index["Rec Int"]])
+        check(bound == want, "MAIN: 21 source pads (MAIN and INPUT twice: one per model), Read, Global, Rec, Rec All, "
+                             "Rec Int as buttons")
         lines = sorted(bound_param(l) for l in labels)
-        check(lines == sorted([index["Status"], index["Sample"]]), "MAIN: the status and sample lines")
+        check(lines == sorted([index["Status"], index["Sample"], index["Rec Line"]]), "MAIN: the status, sample and REC lines")
+        at = {bound_param(b): rect(b["bounds"]["bounds"]) for b in buttons}
+        panel = (36, 354, 1124, 92)
+        inside = lambda r: panel[0] < r[0] and r[0] + r[2] < panel[0] + panel[2] and panel[1] < r[1] and r[1] + r[3] < panel[1] + panel[3]
+        rl = [rect(l["bounds"]["bounds"]) for l in labels if bound_param(l) == index["Rec Line"]]
+        group = [at.get(index["Rec"]), at.get(index["Rec All"]), at.get(index["Rec Int"])] + rl
+        check(all(r and inside(r) for r in group) and len(rl) == 1,
+              "MAIN: REC, ALL, the drive switch and the REC line inside the RECORD frame")
+        check(group[0][0] < group[1][0] < group[2][0] < rl[0][0] if all(group) and rl else False,
+              "MAIN: in order REC, ALL, drive, REC line")
+        drive = [b for b in buttons if bound_param(b) == index["Rec Int"]]
+        check(len(drive) == 1 and drive[0]["componentData"]["data"]["onImage"] == "sw_drive_int.png" and
+              drive[0]["componentData"]["data"]["offImage"] == "sw_drive_ext.png", "MAIN: the drive switch shows DRIVE INT / DRIVE EXT")
+        rec_params = {index["Rec"], index["Rec All"], index["Rec Int"], index["Rec Line"]}
+        mine = [e for e in comps[1:] if bound_param(e) in rec_params]
+        rest = [e for e in comps[1:] if e not in mine]
+        clash = [(m["componentData"]["name"], o["componentData"]["name"]) for m in mine for o in rest + mine
+                 if o is not m and overlap(rect(m["bounds"]["bounds"]), rect(o["bounds"]["bounds"]))]
+        check(not clash, "MAIN: REC, ALL, INT and the REC line overlap nothing %s" % (clash or ""))
     else:
         check(not buttons, "%s: no buttons" % name)
 
@@ -134,8 +154,8 @@ main_btn = {bound_param(e): e for e in main_btns if bound_param(e) not in twice}
 src = index["Src Main"]
 hidden = [src + t for t in range(9, 17)] + [src + 17, src + 18, src + 19]
 check(all(handles(main_btn[p]) == [DT2_ONLY] for p in hidden), "MAIN: pads 9-16, DELAY, REVERB, CHORUS hidden on a DT1")
-kept = [src + t for t in range(1, 9)] + [index["Read"]]
-check(all(handles(main_btn[p]) == [] for p in kept), "MAIN: pads 1-8 and READ always shown")
+kept = [src + t for t in range(1, 9)] + [index["Read"], index["Rec"], index["Rec All"], index["Rec Int"]]
+check(all(handles(main_btn[p]) == [] for p in kept), "MAIN: pads 1-8, READ, REC, ALL, INT always shown")
 pad9 = rect(main_btn[src + 9]["bounds"]["bounds"])
 for pname in twice:
     both = [e for e in main_btns if bound_param(e) == pname]

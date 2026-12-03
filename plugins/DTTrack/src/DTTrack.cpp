@@ -20,6 +20,10 @@
 //   Source   which Overbridge pair to play: Main, Track 1-16, Delay, Reverb, Chorus, Input.
 //   Extra    safety latency on top of the automatic minimum (ms). Raise it if you hear clicks.
 //   Transpose  semitones added to notes from the MPC track (60 = the sample's own pitch).
+//   Rec      REC: write what this instance plays to a WAV file from the MPC's Play to its Stop (recorder.h).
+//   Rec All  ALL: record every live instance with a source (linked across instances, shared_switch.h).
+//   Rec Int  INT: record to the internal drive instead of the biggest external one (linked).
+//   Rec Line display only: where the next take goes, the take's time, its result.
 //   SOUND and LFO controls (cc_params.h): sent to the Digitakt track as CCs when turned,
 //            never on load; turning the Digitakt's own encoders moves them too.
 //
@@ -37,6 +41,8 @@
 #include "source_set.h"
 #include "status_text.h"
 #include "volume_link.h"
+#include "recorder.h"
+#include "shared_switch.h"
 
 #include <atomic>
 #include <cmath>
@@ -65,6 +71,10 @@ enum ParamIndex
     kMidi = kAfterSrc,              // which Digitakt track MIDI goes to: Auto, Off, Track 1-16
     kModel,                         // display only: 1 with a first Digitakt (the skin hides what it lacks), else 0
     kGlobal,                        // GLOBAL: Volume shared with the other instances whose Global is on
+    kRec,                           // REC: record this instance
+    kRecAll,                        // ALL: record every live instance (linked)
+    kRecInt,                        // INT: record to the internal drive (linked)
+    kRecLine,                       // display only: the REC line (recorder.h)
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -137,6 +147,13 @@ public:
         mpc::Param global = mpc::boolParam("global", "Global", true);
         global.automatable = false;
         addParam(global);
+        for (auto [id, name] : {std::pair<const char*, const char*>{"rec", "Rec"}, {"rec_all", "Rec All"}, {"rec_int", "Rec Int"}})
+        {
+            mpc::Param p = mpc::boolParam(id, name, false);
+            p.automatable = false;
+            addParam(p);
+        }
+        addParam(displayParam("d_rec", "Rec Line", 1023));
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
@@ -144,12 +161,16 @@ public:
         static_assert(kStatus == 28 && kRead == 30 && kFirstLfo3 == 31, "the skin and tests know these indices");
         static_assert(kFirstFrame == 35 && kFirstSrc == 41 && kMidi == 62 && kModel == 63 && kGlobal == 64,
                       "the skin and tests know these indices");
+        static_assert(kRec == 65 && kRecAll == 66 && kRecInt == 67 && kRecLine == 68, "the skin and tests know these indices");
         static_assert(dtb::kNumSources == dtb::sources::kNumSources, "one toggle per Overbridge pair");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
         addProgram("Main", {0, 0, kDefaultExtraMs, 0});
 
         slot_ = dtb::acquire();
         dtb::link::join();
+        recSlot_ = dtb::rec::join();
+        dtb::link::g_recAll.join();
+        dtb::link::g_recInternal.join();
         midi_ = dtb::midi::acquire();
         int v[dtb::cc::kCount];
         ccValues(v);
@@ -163,6 +184,9 @@ public:
         dtb::midi::release(midi_);
         dtb::release(slot_);
         dtb::link::leave();
+        dtb::rec::leave(recSlot_);
+        dtb::link::g_recAll.leave();
+        dtb::link::g_recInternal.leave();
     }
 
     void prepare(double sampleRate, int maxBlockSize) override
@@ -178,6 +202,9 @@ public:
         reader_.reset();
         gain_ = dbToGain(get(kVolume), playedMask());
         link_.baseline(get(kVolume));
+        allLink_.baseline(getInt(kRecAll));
+        intLink_.baseline(getInt(kRecInt));
+        shownRecLine_ = -1;
         int v[dtb::cc::kCount];
         ccValues(v);
         sender_.rebaseline(v);
@@ -206,7 +233,12 @@ public:
     // A one-byte extra state, only so that a state load reaches loadExtraState() (the SDK skips it for an
     // empty one): a loaded instance's Volume wins over the GLOBAL group (volume_link.h).
     void saveExtraState(std::vector<uint8_t>& out) override { out.push_back(1); }
-    void loadExtraState(const uint8_t*, size_t) override { link_.markLoaded(); }
+    void loadExtraState(const uint8_t*, size_t) override
+    {
+        link_.markLoaded();
+        allLink_.markLoaded();
+        intLink_.markLoaded();
+    }
 
     // Bipolar controls read as -64..63 (hi-res: -64.0..63.9), like on the Digitakt.
     bool formatValue(int index, float plain, std::string& out) override
@@ -227,6 +259,12 @@ public:
         if (index >= kFirstFrame && index < kAfterFrames)   // a retired frame parameter: no text
         {
             out = " ";
+            return true;
+        }
+        if (index == kRecLine)
+        {
+            out = dtb::rec::lineText();
+            if (out.empty()) out = " ";
             return true;
         }
         if (index == kSample)
@@ -382,9 +420,16 @@ public:
             ++told;
         }
         // GLOBAL (volume_link.h). Not during the load hold: the MPC writes the loaded values again then.
-        if (displayHold_ > 0) link_.baseline(get(kVolume));
+        if (displayHold_ > 0)
+        {
+            link_.baseline(get(kVolume));
+            allLink_.baseline(getInt(kRecAll));
+            intLink_.baseline(getInt(kRecInt));
+        }
         else
         {
+            stepSwitch(allLink_, kRecAll, dtb::link::g_recAll, told);
+            stepSwitch(intLink_, kRecInt, dtb::link::g_recInternal, told);
             const dtb::link::VolumeLink::Action a = link_.step(getBool(kGlobal), get(kVolume), dtb::link::read());
             if (a.publish) dtb::link::publish(a.value);
             if (a.adopt && told < kMaxNotifications)
@@ -403,6 +448,40 @@ public:
 #endif
         (void) outs;
         reader_.process(slot_, mask, outL, outR, n, get(kExtra), &gain_, targetGain);
+
+        // REC (recorder.h). Nothing armed and no take: two switches read, an edge check, nothing shared
+        // written. Everything else happens off this thread.
+        if (recSlot_)
+        {
+            const bool wants = getBool(kRec) || (getBool(kRecAll) && mask != 0);
+            if (wants != recWants_)
+            {
+                recSlot_->wants.store(wants ? 1 : 0, std::memory_order_relaxed);
+                recWants_ = wants;
+            }
+            if (wants || dtb::rec::takeActive())
+            {
+                recSlot_->mask.store(mask, std::memory_order_relaxed);
+                recSlot_->gain.store(std::fabs(targetGain), std::memory_order_relaxed);
+                recSlot_->midiTrack.store(channel, std::memory_order_relaxed);
+            }
+            dtb::rec::onBlock(recSlot_, ctx.transport.valid && ctx.transport.playing, reader_.lastPosValid(),
+                              reader_.lastPos(), n);
+        }
+        const int internal = getInt(kRecInt);
+        if (internal != recInternal_)
+        {
+            dtb::rec::setInternal(internal != 0);
+            recInternal_ = internal;
+        }
+        const int recLine = (int) (dtb::rec::lineSerial() & 1023u);
+        if (recLine != shownRecLine_ && told < kMaxNotifications)
+        {
+            set(kRecLine, (float) recLine);
+            notifyHostParameterChanged(kRecLine);
+            shownRecLine_ = recLine;
+            ++told;
+        }
     }
 
 private:
@@ -505,6 +584,20 @@ private:
             if (((m >> s) & 1u) && !getBool(kFirstSrc + s)) set(kFirstSrc + s, 1.0f);
     }
 
+    // ALL / INT (shared_switch.h): publish this instance's change, or take the group's.
+    void stepSwitch(dtb::link::SwitchLink& l, int index, dtb::link::SharedWord& group, int& told)
+    {
+        const dtb::link::SwitchLink::Action a = l.step(getInt(index), group);
+        if (a.publish) group.publish(a.value);
+        if (a.adopt && told < kMaxNotifications)
+        {
+            set(index, (float) a.value);
+            notifyHostParameterChanged(index);
+            l.adopted(getInt(index));
+            ++told;
+        }
+    }
+
     void ccValues(int* v) const
     {
         for (int i = 0; i < dtb::cc::kCount; ++i) v[i] = getInt(paramOf(i));
@@ -522,6 +615,11 @@ private:
     dtb::StreamReader reader_;
     float gain_ = 1.0f;
     dtb::link::VolumeLink link_;
+    dtb::link::SwitchLink allLink_, intLink_;
+    dtb::rec::Slot* recSlot_ = nullptr;   // nullptr: all recorder slots taken
+    int shownRecLine_ = -1;               // the REC line's serial the MPC was last told
+    bool recWants_ = false;               // what this instance last stored as its slot's wants
+    int recInternal_ = -1;                // INT as last given to the recorder
     std::atomic<int> lastLegacySource_{1};  // the legacy Source as last seen (its default: Track 1)
     int toldSrc_[dtb::kNumSources] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 };

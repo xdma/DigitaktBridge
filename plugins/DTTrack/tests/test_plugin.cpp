@@ -16,6 +16,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <chrono>
+#include <cstdlib>
+#include <sys/stat.h>
+#include <unistd.h>
 
 extern "C" AEffect* VSTPluginMain(audioMasterCallback host);
 
@@ -227,6 +231,73 @@ void testGlobalVolume()
     a.e->dispatcher(a.e, effSetProgram, 0, 0, nullptr, 0);
     for (int i = 0; i < kHoldBlocks; ++i) { a.process(); b.process(); }
     check(near(volumeOf(a), 2.0f) && near(volumeOf(b), 2.0f), "global_program: a program change adopts the group value");
+}
+
+// ---- REC (65..68): Rec, Rec All (linked), Rec Int (linked), the REC line (recorder.h)
+constexpr int kRecIdx = 65, kRecAllIdx = 66, kRecIntIdx = 67, kRecLineIdx = 68;
+
+std::string displayOf(Plug& p, int index)
+{
+    char text[64] = "";
+    p.e->dispatcher(p.e, effGetParamDisplay, index, 0, text, 0);
+    return text;
+}
+
+void testRec()
+{
+    char tmpl[] = "/tmp/dtt_plug_rec_XXXXXX";
+    const std::string root = mkdtemp(tmpl);
+    setenv("DTTRACK_REC_DIR", root.c_str(), 1);
+    {
+        Plug a, b;
+        bool names = paramName(a.e, kRecIdx) == "Rec" && paramName(a.e, kRecAllIdx) == "Rec All" &&
+                     paramName(a.e, kRecIntIdx) == "Rec Int" && paramName(a.e, kRecLineIdx) == "Rec Line";
+        for (int i = kRecIdx; i <= kRecLineIdx; ++i)
+            names = names && a.e->dispatcher(a.e, effCanBeAutomated, i, 0, nullptr, 0) == 0 && a.e->getParameter(a.e, i) == 0.0f;
+        check(names, "rec_params: Rec, Rec All, Rec Int, Rec Line at 65..68, off, not automatable");
+
+        // Nothing armed: no line, no folder, however long it runs.
+        for (int i = 0; i < 1000; ++i) { a.process(); b.process(); }
+        check(displayOf(a, kRecLineIdx) == " ", "rec_idle: the REC line is empty with nothing armed");
+        struct stat st;
+        check(stat((root + "/DT Track Recordings").c_str(), &st) != 0, "rec_idle: no folder made");
+
+        // ALL and INT follow from one instance to the other.
+        a.e->setParameter(a.e, kRecAllIdx, 1.0f);
+        a.e->setParameter(a.e, kRecIntIdx, 1.0f);
+        for (int i = 0; i < kHoldBlocks; ++i) { a.process(); b.process(); }
+        check(b.e->getParameter(b.e, kRecAllIdx) >= 0.5f && b.e->getParameter(b.e, kRecIntIdx) >= 0.5f,
+              "rec_all_linked: ALL and INT turned on in A are on in B");
+        b.e->setParameter(b.e, kRecAllIdx, 0.0f);
+        a.process(); b.process(); a.process();
+        check(a.e->getParameter(a.e, kRecAllIdx) < 0.5f, "rec_all_linked: ALL turned off in B is off in A");
+        bool cleared = false;   // (ALL had armed them: wait for the recorder to clear the line)
+        for (int i = 0; i < 400 && !cleared; ++i)
+        {
+            a.process();
+            b.process();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            cleared = displayOf(a, kRecLineIdx) == " ";
+        }
+        check(cleared, "rec_all_off: nothing armed again, the line clears");
+
+        // Rec on: the line says where the take would go, and the host is told.
+        clearAutomate();
+        a.e->setParameter(a.e, kRecIdx, 1.0f);
+        bool shown = false;
+        for (int i = 0; i < 400 && !shown; ++i)
+        {
+            a.process();
+            b.process();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            shown = displayOf(a, kRecLineIdx).rfind("REC -> Internal", 0) == 0;
+        }
+        a.process();   // (the text can change between a block and the read above: the next block tells)
+        check(shown && g_automate[kRecLineIdx] >= 1, "rec_line: Rec on shows the drive and tells the host");
+        check(displayOf(b, kRecLineIdx).rfind("REC -> Internal", 0) == 0, "rec_line: every instance shows it");
+    }
+    std::string cmd = "rm -rf '" + root + "'";
+    check(std::system(cmd.c_str()) == 0, "rec: temp folder removed");
 }
 
 void testSourceSet()
@@ -653,6 +724,7 @@ int main()
     check(released, "unload releases a held note");
 
     testSourceSet();
+    testRec();
     testGlobalVolume();
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;

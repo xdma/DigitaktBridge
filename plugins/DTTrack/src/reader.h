@@ -32,6 +32,7 @@ public:
     void reset()
     {
         playing_ = false;
+        lastPosValid_ = false;
         cursor_ = TimelineCursor();
         fade_ = 0.0f;
         xLeft_ = 0;
@@ -54,6 +55,7 @@ public:
                  float extraMs, float* gain, float targetGain)
     {
         mask &= (1u << kNumSources) - 1;
+        lastPosValid_ = false;
         const double own = targetFrames(extraMs);
         if (slot) slot->targetFrames.store((float) own, std::memory_order_relaxed);
 
@@ -85,6 +87,8 @@ public:
             st.jumped = false;
         }
         if (st.jumped && slot) slot->resyncs.fetch_add(1, std::memory_order_relaxed);
+        lastPos_ = st.pos;          // (the recorder's clock: this block's place in the stream)
+        lastPosValid_ = true;
 
         // Starting from silence, the weights take their targets at once (the start fade does the fading).
         if (!playing_)
@@ -181,6 +185,11 @@ public:
         return true;
     }
 
+    // The stream frame of the last block's first host frame, valid when that block stepped the shared
+    // timeline while streaming (also with nothing to play). The recorder cuts takes there (recorder.h).
+    double lastPos() const { return lastPos_; }
+    bool lastPosValid() const { return lastPosValid_; }
+
     // Blocks in a row that continued exactly where the previous one ended (tests, status).
     int debugContinuousBlocks() const { return continuousBlocks_; }
 
@@ -258,6 +267,8 @@ private:
     }
 
     int maxBlock_ = 512;
+    double lastPos_ = 0.0;
+    bool lastPosValid_ = false;
     int continuousBlocks_ = 0;
     Model model_;             // the last good write-position model
     TimelineCursor cursor_;
