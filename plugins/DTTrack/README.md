@@ -58,7 +58,7 @@ Q-Links turn the four knobs at the bottom of the page.
 | Pads 1–16, MAIN, DELAY, REVERB, CHORUS, INPUT | The sources: any set of the Digitakt's Overbridge pairs, summed. Tap to turn one on or off (touch only: not on Q-Links, not automated). MAIN holds every track already, so it is exclusive: MAIN on turns the others off, any other on turns MAIN off |
 | READ | Reads the sample names from the Digitakt again (press it after changing a sample or kit there) |
 | GLOBAL | On (default): this instance's Volume is shared with every other DT Track whose GLOBAL is on. Turn Volume on any of them and the others follow; switching GLOBAL on takes the group's value. Off: its own Volume. A loaded project keeps its saved Volume. Automating Volume on a linked instance moves them all |
-| REC | Record this instance: from the MPC's Play to its Stop, what it plays (its pads summed, at its Volume) goes to its own WAV file. See [Recording](#recording) |
+| REC | (RECORD section, at the bottom) Record this instance: from the MPC's Play to its Stop, what it plays (its pads summed, at its Volume) goes to its own WAV file. See [Recording](#recording) |
 | ALL | Record every DT Track that has a source on, whether or not its REC is on. Linked: tapping it in one instance sets it in all |
 | DRIVE EXT / DRIVE INT | DRIVE EXT (default): takes go to the external drive with the most free space (internal if none). DRIVE INT: to the internal drive. Linked like ALL |
 | REC line | Where the next take goes (`REC -> B6BF-BDE0 898 GB free`), the running take (`REC 1:23 x5`), then its result (`Saved 5 files`, `REC: disk full`, `REC: gap in take`, `REC stopped: USB lost`, `REC: no drive`) |
@@ -121,6 +121,9 @@ same position:
   in the files.
 - Arming during a take counts from the next one. Changing pads or Volume during a take is recorded.
 - Nothing armed: no work is done and nothing changes in the sound. Recording adds no latency.
+- DRIVE EXT picks the external drive (USB SSD, SD card) with the most free space and falls back to the
+  internal drive when none is plugged in; DRIVE INT always uses the internal drive. The REC line shows which
+  one and how much space is free before you start.
 - The files are not put on MPC tracks for you (a plugin cannot create tracks): load them from the MPC browser.
 
 ## What works and what does not

@@ -9,6 +9,9 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
 - Play the Digitakt track from the MPC's pads, keyboard and sequencer, and shape its sound with the Q-Links: the
   plugin's pages mirror the Digitakt's sections (SRC, FLTR, AMP, FX, LFO1–3).
 - Turning the Digitakt's encoders moves the plugin's knobs too.
+- **Recording** (new in 1.1.0): armed instances write what they play to one WAV file each, from the MPC's Play to
+  its Stop, all sample-aligned, to an external drive or the internal one. The MPC itself cannot record a plugin
+  track's audio.
 - Coming next: the **Syntakt**, the **Digitone** and the **Analog Heat** (the Overbridge devices the author has
   to test with).
 - Several instances share one USB connection. The USB thread takes about 8 % of one CPU core, and each extra
@@ -50,7 +53,7 @@ network as your computer, the SDK's `mpc_remote.py` (in this repository's `deps/
 the plugin for you, from the downloaded zip or from your own build:
 
 ```bash
-python3 deps/mpc-plugin-sdk/tools/mpc_remote.py <mpc-ip> add dt-track-1.0.0-mpc.zip --drive 1
+python3 deps/mpc-plugin-sdk/tools/mpc_remote.py <mpc-ip> add dt-track-1.1.0-mpc.zip --drive 1
 ```
 
 ```bash
@@ -87,8 +90,10 @@ To uninstall, delete the `Shostak - VST - DT Track` folder from `VST2 Plugins`.
    effects and nothing is doubled.
 4. Play the MPC pads on that track to play the Digitakt track; turn the Q-Links on SRC, FLTR, AMP, FX and LFO to
    shape it.
-5. To record, tap REC on the instances you want (or ALL) and press Play on the MPC: each one writes its own WAV
-   file until Stop, all sample-aligned, to `DT Track Recordings` on your external drive (DRIVE INT: the internal one).
+5. To record, use the **RECORD** section at the bottom of MAIN: tap REC on the instances you want (or ALL) and
+   press Play on the MPC. Each one writes its own 48 kHz 24-bit WAV file until Stop, all sample-aligned, to
+   `DT Track Recordings` on your external drive (DRIVE INT: the internal one). Load the files onto audio tracks
+   from the MPC browser. Details: [Recording](plugins/DTTrack/README.md#recording).
 
 Every page and control is described in the **[plugin manual](plugins/DTTrack/README.md)**.
 
@@ -100,6 +105,7 @@ Every page and control is described in the **[plugin manual](plugins/DTTrack/REA
 - No audio from the MPC to the Digitakt.
 - Only the Digitakt II and the first Digitakt for now; Syntakt, Digitone and Analog Heat support is planned.
 - One Digitakt at a time.
+- Recordings hold the plugin's output before MPC effects, and are not placed on MPC tracks for you.
 
 ## Build from source
 
