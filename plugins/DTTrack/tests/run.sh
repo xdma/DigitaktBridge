@@ -8,7 +8,7 @@ for t in test_wav test_drives test_take_mix test_shared_switch test_recorder tes
   extra=""
   [ "$t" = test_midi ] && extra="$here/../src/midi.cpp $here/../src/alsa_dl.cpp"
   [ "$t" = test_recorder ] && extra="$here/../src/recorder.cpp"
-  [ "$t" = test_plugin ] && extra="$here/../src/DTTrack.cpp $here/../src/bridge.cpp -I $here/../../../deps/mpc-plugin-sdk/framework"
+  [ "$t" = test_plugin ] && extra="$here/../src/DTTrack.cpp $here/../src/bridge.cpp $here/../src/recorder.cpp -I $here/../../../deps/mpc-plugin-sdk/framework"
   c++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined \
       -I "$here/../src" "$here/$t.cpp" $extra -o "$out/$t"
   echo "== $t"
