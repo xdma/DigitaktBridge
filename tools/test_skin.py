@@ -109,10 +109,23 @@ for tab in tabs:
     if name == "MAIN":
         bound = sorted(bound_param(b) for b in buttons)
         want = sorted(list(range(index["Src Main"], index["Src Input"] + 1)) +
-                      [index["Src Main"], index["Src Input"], index["Read"], index["Global"]])
-        check(bound == want, "MAIN: 21 source pads (MAIN and INPUT twice: one per model), Read and Global as buttons")
+                      [index["Src Main"], index["Src Input"], index["Read"], index["Global"],
+                       index["Rec"], index["Rec All"], index["Rec Int"]])
+        check(bound == want, "MAIN: 21 source pads (MAIN and INPUT twice: one per model), Read, Global, Rec, Rec All, "
+                             "Rec Int as buttons")
         lines = sorted(bound_param(l) for l in labels)
-        check(lines == sorted([index["Status"], index["Sample"]]), "MAIN: the status and sample lines")
+        check(lines == sorted([index["Status"], index["Sample"], index["Rec Line"]]), "MAIN: the status, sample and REC lines")
+        at = {bound_param(b): rect(b["bounds"]["bounds"]) for b in buttons}
+        check(at.get(index["Rec"]) == (1048, 288, 120, 60) and at.get(index["Rec All"]) == (1048, 360, 120, 60) and
+              at.get(index["Rec Int"]) == (914, 360, 120, 60), "MAIN: REC under GLOBAL, ALL under it, INT left of ALL")
+        rl = [rect(l["bounds"]["bounds"]) for l in labels if bound_param(l) == index["Rec Line"]]
+        check(rl == [(44, 370, 858, 40)], "MAIN: the REC line left of INT")
+        rec_params = {index["Rec"], index["Rec All"], index["Rec Int"], index["Rec Line"]}
+        mine = [e for e in comps[1:] if bound_param(e) in rec_params]
+        rest = [e for e in comps[1:] if e not in mine]
+        clash = [(m["componentData"]["name"], o["componentData"]["name"]) for m in mine for o in rest + mine
+                 if o is not m and overlap(rect(m["bounds"]["bounds"]), rect(o["bounds"]["bounds"]))]
+        check(not clash, "MAIN: REC, ALL, INT and the REC line overlap nothing %s" % (clash or ""))
     else:
         check(not buttons, "%s: no buttons" % name)
 
@@ -134,8 +147,8 @@ main_btn = {bound_param(e): e for e in main_btns if bound_param(e) not in twice}
 src = index["Src Main"]
 hidden = [src + t for t in range(9, 17)] + [src + 17, src + 18, src + 19]
 check(all(handles(main_btn[p]) == [DT2_ONLY] for p in hidden), "MAIN: pads 9-16, DELAY, REVERB, CHORUS hidden on a DT1")
-kept = [src + t for t in range(1, 9)] + [index["Read"]]
-check(all(handles(main_btn[p]) == [] for p in kept), "MAIN: pads 1-8 and READ always shown")
+kept = [src + t for t in range(1, 9)] + [index["Read"], index["Rec"], index["Rec All"], index["Rec Int"]]
+check(all(handles(main_btn[p]) == [] for p in kept), "MAIN: pads 1-8, READ, REC, ALL, INT always shown")
 pad9 = rect(main_btn[src + 9]["bounds"]["bounds"])
 for pname in twice:
     both = [e for e in main_btns if bound_param(e) == pname]
