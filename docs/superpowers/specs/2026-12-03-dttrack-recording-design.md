@@ -28,6 +28,10 @@ loses the take silently.
 
 ## Constraints
 
+- Dima (2026-12-03): with nothing armed, DT Track behaves and costs exactly as before: no threads, no drive
+  scans, nothing new on the audio thread beyond reading two switches. While recording, no added latency
+  and nothing on the audio thread but atomic stores: the recorder reads frames the readers have already
+  played, from the ring, and never touches the read position or the shared latency target.
 - VST2 only: no host API to create tracks or show dialogs. UI is the skin (`tools/make_skin.py`): images
   at native size, no Text labels, display strings ≤ 31 ASCII characters.
 - The ring holds ~340 ms (`kRingFrames` 16384 at 48 kHz): whatever copies from it must run at least
