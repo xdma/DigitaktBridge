@@ -87,6 +87,8 @@ To uninstall, delete the `Shostak - VST - DT Track` folder from `VST2 Plugins`.
    effects and nothing is doubled.
 4. Play the MPC pads on that track to play the Digitakt track; turn the Q-Links on SRC, FLTR, AMP, FX and LFO to
    shape it.
+5. To record, tap REC on the instances you want (or ALL) and press Play on the MPC: each one writes its own WAV
+   file until Stop, all sample-aligned, to `DT Track Recordings` on your external drive (INT: the internal one).
 
 Every page and control is described in the **[plugin manual](plugins/DTTrack/README.md)**.
 

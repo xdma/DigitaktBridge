@@ -58,6 +58,10 @@ Q-Links turn the four knobs at the bottom of the page.
 | Pads 1–16, MAIN, DELAY, REVERB, CHORUS, INPUT | The sources: any set of the Digitakt's Overbridge pairs, summed. Tap to turn one on or off (touch only: not on Q-Links, not automated). MAIN holds every track already, so it is exclusive: MAIN on turns the others off, any other on turns MAIN off |
 | READ | Reads the sample names from the Digitakt again (press it after changing a sample or kit there) |
 | GLOBAL | On (default): this instance's Volume is shared with every other DT Track whose GLOBAL is on. Turn Volume on any of them and the others follow; switching GLOBAL on takes the group's value. Off: its own Volume. A loaded project keeps its saved Volume. Automating Volume on a linked instance moves them all |
+| REC | Record this instance: from the MPC's Play to its Stop, what it plays (its pads summed, at its Volume) goes to its own WAV file. See [Recording](#recording) |
+| ALL | Record every DT Track that has a source on, whether or not its REC is on. Linked: tapping it in one instance sets it in all |
+| INT | Off (default): takes go to the external drive with the most free space (internal if none). On: to the internal drive. Linked like ALL |
+| REC line | Where the next take goes (`REC -> B6BF-BDE0 898 GB free`), the running take (`REC 1:23 x5`), then its result (`Saved 5 files`, `REC: disk full`, `REC: gap in take`, `REC stopped: USB lost`, `REC: no drive`) |
 | Volume | Output gain, dB (the sum is not scaled: Volume sets the level). Tracks, FX returns and Input get +9 dB on top, so 0 dB is about as loud as the Digitakt's Main (which leaves the Digitakt after its master section and gets none) |
 | Extra | Safety latency on top of the automatic minimum, ms (default 4). Raise it if you hear clicks. All instances use the largest Extra any of them has |
 | Transpose | Semitones added to notes from the MPC track. Note 60 plays the sample at its own pitch |
@@ -102,6 +106,22 @@ depends on the filter type and the machine (for example Feedback on the comb fil
 - Turning the Digitakt's own encoders moves DT Track's controls to match.
 - Changes made this way live in the Digitakt's current pattern only, as with its own knobs: reloading the pattern
   brings back the saved sound.
+
+## Recording
+
+Arm the instances you want (REC, or ALL for all of them) and press Play on the MPC. Every armed instance
+writes one file until Stop, all starting at the same sample, so they line up when placed on audio tracks at the
+same position:
+
+    <drive>/DT Track Recordings/<YYYY-MM-DD HH-MM-SS>/T01 Kick.wav, T02+T03.wav, Main.wav, ...
+
+- 48 kHz, 24-bit stereo WAV, cut from the Digitakt's own stream (the MPC converts it on load). Placed at the
+  bar where Play started, a take sounds as it did live.
+- One file per instance: an instance with several pads on writes them summed in one file. MPC effects are not
+  in the files.
+- Arming during a take counts from the next one. Changing pads or Volume during a take is recorded.
+- Nothing armed: no work is done and nothing changes in the sound. Recording adds no latency.
+- The files are not put on MPC tracks for you (a plugin cannot create tracks): load them from the MPC browser.
 
 ## What works and what does not
 

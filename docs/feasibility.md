@@ -405,3 +405,18 @@ publishes its saved Volume (a one-byte extra state makes the SDK call `loadExtra
 empty one); new instances, program changes and switching Global on adopt the group's value; the last instance
 out clears it.
 
+## Step 14: recording to WAV files (2026-12-04)
+
+Design: `docs/superpowers/specs/2026-12-03-dttrack-recording-design.md`. Measured on the MPC Live III with a
+Digitakt II, two instances (Track 1; Tracks 2+3), both armed:
+
+- Drives: internal `/nvme` (exFAT "MPC User"), the USB SSD at `/media/B6BF-BDE0` (exFAT, rw, noexec: writing
+  works), `/synths` read-only. Auto picked the SSD.
+- `ctx.transport.playing` follows the MPC's Play/Stop: one take per Play..Stop, a folder each.
+- Take 00-14-13: two files of exactly 518562 frames (10.80 s), audio in both (peaks -12.9 / -14.2 dBFS), first
+  kick 982 frames (20 ms) after the start. Dima heard no clicks while recording.
+- Recorder thread idle (nothing armed): 0 ticks in 10 s. During takes the recorder and disk threads used about
+  180 ms and 40 ms of CPU over 150 s (~0.1%).
+- Not yet checked: the files on MPC audio tracks against the live sound; long takes (minutes); an SSD pulled
+  during a take.
+
