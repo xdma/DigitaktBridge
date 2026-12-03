@@ -292,8 +292,131 @@ int main()
         clearRoot();
     }
 
-    leave(a);
+    // Review #3: the copy window never wraps when the cursor is past the end.
+    {
+        const uint64_t R = (uint64_t) dtb::kRingFrames;
+        Window w = copyWindow(100000, 90000, 200000, 200000);   // cursor past end, far behind the ring
+        CHECK(w.lost == 0 && w.limit <= 100000);
+        w = copyWindow(100000, ~0ull, 200000, 150000);          // behind the ring: frames up to oldest lost
+        CHECK(w.lost == 200000 - (R - 512) - 100000 && w.limit == 150000);
+        w = copyWindow(100000, 120000, 200000, 200000);         // lost only up to the end
+        CHECK(w.lost == 20000 && w.limit == 120000);
+    }
+
+    // Review #4: with no take running, blocks write nothing shared.
+    {
+        const uint64_t rp = testReadPos();
+        Slot* q = join();
+        for (int i = 0; i < 10; ++i) onBlock(q, false, true, (double) (1000 + 512 * i), 470);
+        CHECK(testReadPos() == rp);
+        CHECK(!takeActive());
+        leave(q);
+    }
+
+    // Review #1: Play right after Stop while the last take is still being written: both takes kept.
+    {
+        testHoldDisk(true);
+        const uint64_t s1 = g_written.load() - 512;
+        block(a, true, (double) s1); block(b, true, (double) s1);
+        CHECK(waitLine("REC 0:"));
+        g_playing = {a, b};
+        streamTo(s1 + 24000);
+        g_playing.clear();
+        block(a, false, (double) (s1 + 24000)); block(b, false, (double) (s1 + 24000));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const uint64_t s2 = g_written.load() - 512;
+        block(a, true, (double) s2); block(b, true, (double) s2);
+        g_playing = {a, b};
+        streamTo(s2 + 12000);
+        g_playing.clear();
+        block(a, false, (double) (s2 + 12000)); block(b, false, (double) (s2 + 12000));
+        testHoldDisk(false);
+        CHECK(waitLine("Saved 1 file"));
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        const std::string base = g_root + "/DT Track Recordings";
+        const auto takes = list(base);
+        CHECK(takes.size() == 2);
+        if (takes.size() == 2)
+        {
+            const size_t n1 = readWav(base + "/" + takes[0] + "/T04.wav").size() / 2;
+            const size_t n2 = readWav(base + "/" + takes[1] + "/T04.wav").size() / 2;
+            CHECK((n1 == 24000 && n2 == 12000) || (n1 == 12000 && n2 == 24000));
+        }
+        clearRoot();
+    }
+
+    // Review #6: the disk falls behind a small FIFO: silence for what was dropped, the length kept.
+    {
+        testFifoFrames(9600);   // (0.2 s: at 4x real time the disk can still pay back the owed silence)
+        testHoldDisk(true);
+        const uint64_t s0 = g_written.load() - 512;
+        block(a, true, (double) s0); block(b, true, (double) s0);
+        CHECK(waitLine("REC 0:"));
+        g_playing = {a, b};
+        streamTo(s0 + 20000);
+        testHoldDisk(false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));   // (the disk catches up; the stream
+        streamTo(s0 + 48000);                                          //  then pays back the owed silence)
+        g_playing.clear();
+        block(a, false, (double) (s0 + 48000)); block(b, false, (double) (s0 + 48000));
+        CHECK(waitLine("REC: gap in take"));
+        const auto t = readWav(takeFolder() + "/T04.wav");
+        CHECK(t.size() == 2 * 48000);
+        if (t.size() == 2 * 48000)
+        {
+            CHECK(std::fabs(t[2 * 100] - value(4, s0 + 100)) < 2e-6f);    // in the FIFO before the stall
+            CHECK(t[2 * 15000] == 0.0f);                                  // dropped: silence
+            CHECK(std::fabs(t[2 * 47000] - value(4, s0 + 47000)) < 2e-6f);
+        }
+        testFifoFrames(0);
+        clearRoot();
+    }
+
     leave(b);
+    // Review #2: the last instance leaves mid-take with the disk stuck: leave() returns quickly and the
+    // file has a valid header.
+    {
+        const uint64_t s0 = g_written.load() - 512;
+        testHoldDisk(true);
+        block(a, true, (double) s0);
+        CHECK(waitLine("REC 0:"));
+        g_playing = {a};
+        streamTo(s0 + 20000);
+        g_playing.clear();
+        const auto t0 = std::chrono::steady_clock::now();
+        leave(a);
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(secs < 1.5);
+        testHoldDisk(false);
+        const std::string take = takeFolder();
+        struct stat st;
+        CHECK(!take.empty() && stat((take + "/T04.wav").c_str(), &st) == 0);
+        const auto t = readWav(take + "/T04.wav");
+        CHECK(st.st_size == (off_t) (44 + t.size() * 3));   // the header counts what the file holds
+        clearRoot();
+    }
+
+    // Review #7: a take requested just before the last instance leaves does not block later takes.
+    {
+        Slot* d = join();
+        arm(d, 1u << 6);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        block(d, false, 1000.0);
+        block(d, true, (double) (g_written.load() - 512));
+        leave(d);
+        Slot* e = join();
+        arm(e, 1u << 6);
+        block(e, false, 1000.0);
+        block(e, true, (double) (g_written.load() - 512));
+        CHECK(waitLine("REC 0:"));
+        g_playing = {e};
+        streamTo(g_written.load() + 4800);
+        g_playing.clear();
+        block(e, false, (double) g_written.load());
+        CHECK(waitLine("Saved 1 file"));
+        leave(e);
+        clearRoot();
+    }
     std::string cmd = "rm -rf '" + g_root + "'";
     CHECK(std::system(cmd.c_str()) == 0);
     std::printf(g_fail ? "%d FAILED\n" : "ok\n", g_fail);

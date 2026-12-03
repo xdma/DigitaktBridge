@@ -82,6 +82,16 @@ inline int pick(const std::vector<Drive>& d, bool internalOnly)
     return best >= 0 ? best : internal;
 }
 
+// Drop external drives that cannot be measured (pulled, still listed for a moment) or are full: Auto then
+// falls back to the internal drive. The internal drive is always kept (its failure is reported).
+inline std::vector<Drive> usable(const std::vector<Drive>& d)
+{
+    std::vector<Drive> out;
+    for (const Drive& x : d)
+        if (!x.external || x.freeBytes > 0) out.push_back(x);
+    return out;
+}
+
 inline uint64_t freeBytesAt(const std::string& path)
 {
     struct statvfs s;
@@ -108,7 +118,7 @@ inline std::vector<Drive> scanDrives()
     std::vector<Drive> d = {{dir && *dir ? dir : "/tmp", "Internal", false, 0}};
 #endif
     for (Drive& x : d) x.freeBytes = freeBytesAt(x.path);
-    return d;
+    return usable(d);
 }
 
 // "-> B6BF-BDE0 898 GB free" (the name cut so the line stays within 31 characters).

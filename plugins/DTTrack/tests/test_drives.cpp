@@ -57,6 +57,15 @@ int main()
     Drive ssd{"/media/B6BF-BDE0", "B6BF-BDE0", true, 898700000000ull};
     CHECK(driveLine(ssd) == "-> B6BF-BDE0 898 GB free");
 
+    // Review #5: an external drive that cannot be measured or is full is not offered (internal is).
+    {
+        std::vector<Drive> u = parseMounts(kMpc);
+        u[0].freeBytes = 5000000000ull;
+        u[1].freeBytes = 0;
+        u = usable(u);
+        CHECK(u.size() == 1 && !u[0].external && pick(u, false) == 0);
+    }
+
     // The desktop scan always finds one internal drive.
     std::vector<Drive> s = scanDrives();
     CHECK(!s.empty() && !s[0].external);

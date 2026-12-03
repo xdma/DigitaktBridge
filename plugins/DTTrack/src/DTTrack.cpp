@@ -449,18 +449,31 @@ public:
         (void) outs;
         reader_.process(slot_, mask, outL, outR, n, get(kExtra), &gain_, targetGain);
 
-        // REC (recorder.h): a few relaxed stores and an edge check; everything else is off this thread.
+        // REC (recorder.h). Nothing armed and no take: two switches read, an edge check, nothing shared
+        // written. Everything else happens off this thread.
         if (recSlot_)
         {
             const bool wants = getBool(kRec) || (getBool(kRecAll) && mask != 0);
-            recSlot_->wants.store(wants ? 1 : 0, std::memory_order_relaxed);
-            recSlot_->mask.store(mask, std::memory_order_relaxed);
-            recSlot_->gain.store(std::fabs(targetGain), std::memory_order_relaxed);
-            recSlot_->midiTrack.store(channel, std::memory_order_relaxed);
+            if (wants != recWants_)
+            {
+                recSlot_->wants.store(wants ? 1 : 0, std::memory_order_relaxed);
+                recWants_ = wants;
+            }
+            if (wants || dtb::rec::takeActive())
+            {
+                recSlot_->mask.store(mask, std::memory_order_relaxed);
+                recSlot_->gain.store(std::fabs(targetGain), std::memory_order_relaxed);
+                recSlot_->midiTrack.store(channel, std::memory_order_relaxed);
+            }
             dtb::rec::onBlock(recSlot_, ctx.transport.valid && ctx.transport.playing, reader_.lastPosValid(),
                               reader_.lastPos(), n);
         }
-        dtb::rec::setInternal(getBool(kRecInt));
+        const int internal = getInt(kRecInt);
+        if (internal != recInternal_)
+        {
+            dtb::rec::setInternal(internal != 0);
+            recInternal_ = internal;
+        }
         const int recLine = (int) (dtb::rec::lineSerial() & 1023u);
         if (recLine != shownRecLine_ && told < kMaxNotifications)
         {
@@ -605,6 +618,8 @@ private:
     dtb::link::SwitchLink allLink_, intLink_;
     dtb::rec::Slot* recSlot_ = nullptr;   // nullptr: all recorder slots taken
     int shownRecLine_ = -1;               // the REC line's serial the MPC was last told
+    bool recWants_ = false;               // what this instance last stored as its slot's wants
+    int recInternal_ = -1;                // INT as last given to the recorder
     std::atomic<int> lastLegacySource_{1};  // the legacy Source as last seen (its default: Track 1)
     int toldSrc_[dtb::kNumSources] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 };

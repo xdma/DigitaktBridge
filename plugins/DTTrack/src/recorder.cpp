@@ -43,10 +43,13 @@ std::atomic<uint32_t> g_takeSerial{0};
 std::atomic<uint64_t> g_startFrame{0};
 std::atomic<uint64_t> g_endFrame{kNoEnd};
 std::atomic<uint32_t> g_members{0};
-std::atomic<uint64_t> g_readPos{0};   // the end of the last block the readers played (stream frames)
+std::atomic<uint64_t> g_readPos{0};   // during a take: the end of the last block the readers played
 
 std::atomic<bool> g_internal{false};
 std::atomic<bool> g_hold{false};
+std::atomic<bool> g_holdDisk{false};
+std::atomic<int> g_fifoFrames{0};      // tests: FIFO size for the next take (0: kFifoFrames)
+constexpr double kLeaveSeconds = 0.5;   // the last instance left mid-take: the disk gets this long to finish
 
 std::mutex g_lineMutex;
 std::string g_line;
@@ -84,14 +87,14 @@ void nameThread(const char* name)
 class Fifo
 {
 public:
-    Fifo() : buf_((size_t) kFifoFrames * 2) {}
+    explicit Fifo(int frames) : frames_((uint64_t) frames), buf_((size_t) frames * 2) {}
     int push(const float* lr, int n)
     {
         const uint64_t w = w_.load(std::memory_order_relaxed), r = r_.load(std::memory_order_acquire);
-        const int room = (int) std::min<uint64_t>((uint64_t) n, (uint64_t) kFifoFrames - (w - r));
+        const int room = (int) std::min<uint64_t>((uint64_t) n, frames_ - (w - r));
         for (int i = 0; i < room; ++i)
         {
-            const size_t at = (size_t) ((w + (uint64_t) i) % kFifoFrames) * 2;
+            const size_t at = (size_t) ((w + (uint64_t) i) % frames_) * 2;
             buf_[at] = lr[2 * i];
             buf_[at + 1] = lr[2 * i + 1];
         }
@@ -104,7 +107,7 @@ public:
         const int got = (int) std::min<uint64_t>((uint64_t) n, w - r);
         for (int i = 0; i < got; ++i)
         {
-            const size_t at = (size_t) ((r + (uint64_t) i) % kFifoFrames) * 2;
+            const size_t at = (size_t) ((r + (uint64_t) i) % frames_) * 2;
             lr[2 * i] = buf_[at];
             lr[2 * i + 1] = buf_[at + 1];
         }
@@ -114,12 +117,14 @@ public:
     bool empty() const { return r_.load(std::memory_order_acquire) == w_.load(std::memory_order_acquire); }
 
 private:
+    uint64_t frames_;
     std::vector<float> buf_;
     std::atomic<uint64_t> w_{0}, r_{0};
 };
 
 struct Member
 {
+    explicit Member(int fifoFrames) : fifo(fifoFrames) {}
     Slot* slot = nullptr;
     uint32_t gen = 0;
     std::string name;
@@ -141,24 +146,36 @@ struct Take
     std::atomic<bool> ready{false};
     std::atomic<bool> finished{false};   // the recorder pushes nothing more
     std::atomic<int> error{kNone};
+    std::atomic<bool> diskDone{false};   // the disk thread has finished (it can be joined at once)
+    bool gap = false, usb = false;       // set by the recorder before `finished`
 };
 
 bool makeDir(const std::string& p) { return mkdir(p.c_str(), 0777) == 0 || errno == EEXIST; }
 
-void diskMain(Take* t)
+// Make <drive>/DT Track Recordings/<stamp>[ (n)]; "" on failure.
+std::string makeTakeFolder(const std::string& drive, const std::string& stamp)
 {
-    nameThread("DTTrack disk");
-    const std::vector<Drive> drives = scanDrives();
-    const int i = pick(drives, t->internal);
-    if (i < 0) { t->error.store(kNoDrive); return; }
-    const std::string base = drives[(size_t) i].path + "/DT Track Recordings";
-    if (!makeDir(base)) { t->error.store(kCannotWrite); return; }
-    std::string folder;
-    for (int n = 1; n < 100 && folder.empty(); ++n)
+    const std::string base = drive + "/DT Track Recordings";
+    if (!makeDir(base)) return "";
+    for (int n = 1; n < 100; ++n)
     {
-        const std::string f = base + "/" + t->stamp + (n > 1 ? " (" + std::to_string(n) + ")" : "");
-        if (mkdir(f.c_str(), 0777) == 0) folder = f;
-        else if (errno != EEXIST) break;
+        const std::string f = base + "/" + stamp + (n > 1 ? " (" + std::to_string(n) + ")" : "");
+        if (mkdir(f.c_str(), 0777) == 0) return f;
+        if (errno != EEXIST) return "";
+    }
+    return "";
+}
+
+void diskWork(Take* t)
+{
+    const std::vector<Drive> drives = scanDrives();
+    int i = pick(drives, t->internal);
+    if (i < 0) { t->error.store(kNoDrive); return; }
+    std::string folder = makeTakeFolder(drives[(size_t) i].path, t->stamp);
+    if (folder.empty() && drives[(size_t) i].external)   // the external drive failed: try the internal one
+    {
+        i = pick(drives, true);
+        if (i >= 0) folder = makeTakeFolder(drives[(size_t) i].path, t->stamp);
     }
     if (folder.empty()) { t->error.store(kCannotWrite); return; }
 
@@ -173,9 +190,14 @@ void diskMain(Take* t)
 
     std::vector<float> buf((size_t) kChunk * 2);
     auto fail = [&] { t->error.store(errno == ENOSPC ? kDiskFull : kCannotWrite); };
-    double lastHeader = now();
+    double lastHeader = now(), deadline = 0.0;
     for (;;)
     {
+        // The last instance left (the MPC is waiting in its destructor): finish within kLeaveSeconds with
+        // what is already here, without the trailing silence. The files stay valid, just shorter.
+        if (!g_run.load() && deadline == 0.0) deadline = now() + kLeaveSeconds;
+        if (deadline > 0.0 && now() >= deadline) return;   // (the writers close themselves)
+        if (g_holdDisk.load() && g_run.load()) { sleepMs(kDiskMs); continue; }
         const bool finished = t->finished.load(std::memory_order_acquire);
         bool moved = false;
         for (size_t k = 0; k < files.size(); ++k)
@@ -204,7 +226,7 @@ void diskMain(Take* t)
     std::fill(buf.begin(), buf.end(), 0.0f);
     for (size_t k = 0; k < files.size(); ++k)
     {
-        for (uint64_t z = t->members[k]->pendingZeros; z > 0;)
+        for (uint64_t z = t->members[k]->pendingZeros; z > 0 && deadline == 0.0;)
         {
             const int n = (int) std::min<uint64_t>(z, kChunk);
             if (!files[k]->write(buf.data(), n)) { fail(); return; }
@@ -212,6 +234,13 @@ void diskMain(Take* t)
         }
         if (!files[k]->close()) { fail(); return; }
     }
+}
+
+void diskMain(Take* t)
+{
+    nameThread("DTTrack disk");
+    diskWork(t);
+    t->diskDone.store(true, std::memory_order_release);
 }
 
 // Put a mixed chunk into a member's FIFO, after any silence it still owes. Whatever does not fit
@@ -245,19 +274,63 @@ std::string timeStamp()
     return buf;
 }
 
-// One take, from the start the audio thread set to its end. Returns the REC line's result text.
-std::string runTake()
+// Takes that have ended, still being written by their disk threads (recorder thread only).
+struct Closing
 {
-    Take t;
-    t.internal = g_internal.load();
-    t.stamp = timeStamp();
+    std::unique_ptr<Take> take;
+    std::thread disk;
+};
+std::vector<Closing> g_closing;
+double g_resultUntil = -1e9;
+
+std::string resultText(const Take& t)
+{
+    switch (t.error.load())
+    {
+        case kNoDrive: return "REC: no drive";
+        case kCannotWrite: return "REC: cannot write";
+        case kDiskFull: return "REC: disk full";
+        default: break;
+    }
+    if (t.usb) return "REC stopped: USB lost";
+    if (t.gap) return "REC: gap in take";
+    const size_t n = t.members.size();
+    return n == 1 ? "Saved 1 file" : "Saved " + std::to_string(n) + " files";
+}
+
+// Join the disk threads that are done (all of them with wait). A result is shown unless a newer take
+// is running (its own line wins).
+void reap(bool wait)
+{
+    for (size_t k = 0; k < g_closing.size();)
+    {
+        Closing& c = g_closing[k];
+        if (!wait && !c.take->diskDone.load(std::memory_order_acquire)) { ++k; continue; }
+        c.disk.join();
+        if (!g_active.load(std::memory_order_acquire) && g_run.load())
+        {
+            setLine(resultText(*c.take));
+            g_resultUntil = now() + kResultSeconds;
+        }
+        g_closing.erase(g_closing.begin() + (long) k);
+    }
+}
+
+// One take, from the start the audio thread set to its end. Its disk thread goes on writing after the
+// copy ends; the take is cleared at once so the next Play can start a new one.
+void runTake()
+{
+    auto t = std::make_unique<Take>();
+    t->internal = g_internal.load();
+    t->stamp = timeStamp();
     const uint64_t start = g_startFrame.load(std::memory_order_acquire);
     const uint32_t members = g_members.load(std::memory_order_acquire);
+    const int fifoFrames = g_fifoFrames.load() > 0 ? g_fifoFrames.load() : kFifoFrames;
     for (int i = 0; i < kMaxSlots; ++i)
     {
         Slot& s = g_slots[i];
         if (!((members >> i) & 1u) || !s.used.load()) continue;
-        auto m = std::make_unique<Member>();
+        auto m = std::make_unique<Member>(fifoFrames);
         m->slot = &s;
         m->gen = s.gen.load();
         const uint32_t mask = s.mask.load(std::memory_order_relaxed);
@@ -269,33 +342,37 @@ std::string runTake()
         for (int n = 2;; ++n)
         {
             bool clash = false;
-            for (auto& o : t.members) clash = clash || o->name == name;
+            for (auto& o : t->members) clash = clash || o->name == name;
             if (!clash) break;
             name = fileName(mask, sample) + " (" + std::to_string(n) + ")";
         }
         m->name = name;
-        t.members.push_back(std::move(m));
+        t->members.push_back(std::move(m));
     }
-    if (t.members.empty())
+    if (t->members.empty())
     {
         g_active.store(false, std::memory_order_release);
-        return "";
+        return;
     }
 
-    std::thread disk(diskMain, &t);
-    const int count = (int) t.members.size();
+    Take* tp = t.get();
+    std::thread disk(diskMain, tp);
+    const int count = (int) t->members.size();
     std::vector<float> mixed((size_t) kChunk * 2), zeros((size_t) kChunk * 2, 0.0f);
     uint64_t cursor = start;
-    bool gap = false, usb = false;
     long shownSeconds = -1;
     bool shownReady = false;
     for (;;)
     {
-        if (t.error.load() != kNone || !g_run.load()) break;
-        if (state() != kStreaming) { usb = true; break; }
+        reap(false);
+        if (t->error.load() != kNone || !g_run.load()) break;
+        if (state() != kStreaming) { t->usb = true; break; }
+        // The read position first, then the end: Stop stores its end before it moves the read position,
+        // so a read position seen here never runs past an end not yet seen.
+        const uint64_t readPos = g_readPos.load(std::memory_order_acquire);
         const uint64_t end = g_endFrame.load(std::memory_order_acquire);
         bool live = false;
-        for (auto& m : t.members)
+        for (auto& m : t->members)
         {
             if (!m->done && (m->slot->gen.load() != m->gen || !m->slot->used.load())) m->done = true;
             live = live || !m->done;
@@ -305,36 +382,34 @@ std::string runTake()
         if (!g_hold.load(std::memory_order_relaxed))
         {
             const float* ring = dtb::ring();
-            const uint64_t w = written();
-            const uint64_t oldest = w > (uint64_t) kRingFrames - kRingMargin ? w - ((uint64_t) kRingFrames - kRingMargin) : 0;
-            if (cursor < oldest)   // fell behind the ring: those frames are gone
+            const Window win = copyWindow(cursor, end, written(), readPos);
+            if (win.lost > 0)   // fell behind the ring: those frames are gone
             {
-                const uint64_t lost = std::min(oldest, end) - cursor;
-                for (auto& m : t.members)
-                    if (!m->done) m->pendingZeros += lost;
-                cursor += lost;
-                gap = true;
+                for (auto& m : t->members)
+                    if (!m->done) m->pendingZeros += win.lost;
+                cursor += win.lost;
+                t->gap = true;
             }
-            // Never past what the readers have played: the file holds what was heard, up to Stop.
-            const uint64_t limit = std::min({w, end, g_readPos.load(std::memory_order_acquire)});
-            while (cursor < limit)
+            while (cursor < win.limit)
             {
-                const int n = (int) std::min<uint64_t>(limit - cursor, kChunk);
-                for (auto& m : t.members)
+                const int n = (int) std::min<uint64_t>(win.limit - cursor, kChunk);
+                for (auto& m : t->members)
                 {
                     if (m->done) continue;
                     m->mix.mix(ring, cursor, n, m->slot->mask.load(std::memory_order_relaxed),
                                m->slot->gain.load(std::memory_order_relaxed), mixed.data());
-                    const bool overwritten = written() > cursor + (uint64_t) kRingFrames;   // torn by the writer
-                    if (overwritten) gap = true;
-                    if (!push(*m, overwritten ? zeros.data() : mixed.data(), n, zeros.data())) gap = true;
+                    std::atomic_thread_fence(std::memory_order_acquire);
+                    // Torn by the writer (it fills a whole USB delivery before it counts it)?
+                    const bool overwritten = written() + (uint64_t) kBurstFrames > cursor + (uint64_t) kRingFrames;
+                    if (overwritten) t->gap = true;
+                    if (!push(*m, overwritten ? zeros.data() : mixed.data(), n, zeros.data())) t->gap = true;
                 }
                 cursor += (uint64_t) n;
             }
         }
         if (end != kNoEnd && cursor >= end) break;
 
-        const bool ready = t.ready.load(std::memory_order_acquire);
+        const bool ready = t->ready.load(std::memory_order_acquire);
         const long seconds = (long) ((cursor - start) / 48000);
         if (seconds != shownSeconds || ready != shownReady)
         {
@@ -342,48 +417,34 @@ std::string runTake()
             shownReady = ready;
             char buf[64];
             std::snprintf(buf, sizeof buf, "REC %ld:%02ld x%d", seconds / 60, seconds % 60, count);
-            setLine(std::string(buf) + (ready ? " -> " + t.driveName : ""));
+            setLine(std::string(buf) + (ready ? " -> " + t->driveName : ""));
         }
         sleepMs(kTakeMs);
     }
-    t.finished.store(true, std::memory_order_release);
-    disk.join();
+    t->finished.store(true, std::memory_order_release);
     g_active.store(false, std::memory_order_release);
-
-    switch (t.error.load())
-    {
-        case kNoDrive: return "REC: no drive";
-        case kCannotWrite: return "REC: cannot write";
-        case kDiskFull: return "REC: disk full";
-        default: break;
-    }
-    if (usb) return "REC stopped: USB lost";
-    if (gap) return "REC: gap in take";
-    return count == 1 ? "Saved 1 file" : "Saved " + std::to_string(count) + " files";
+    g_closing.push_back({std::move(t), std::move(disk)});
 }
 
-void recorderMain()
+// seen: the take serial when the thread was started (read in join(), before any block of the joining
+// instance can request a take).
+void recorderMain(uint32_t seen)
 {
     nameThread("DTTrack rec");
-    uint32_t seen = g_takeSerial.load(std::memory_order_acquire);
-    double lastScan = -1e9, resultUntil = -1e9;
+    double lastScan = -1e9;
     bool scannedInternal = false;
     while (g_run.load())
     {
+        reap(false);
         const uint32_t serial = g_takeSerial.load(std::memory_order_acquire);
         if (serial != seen)
         {
             seen = serial;
-            const std::string result = runTake();
-            if (!result.empty())
-            {
-                setLine(result);
-                resultUntil = now() + kResultSeconds;
-            }
+            runTake();
             lastScan = -1e9;
             continue;
         }
-        if (now() >= resultUntil)
+        if (now() >= g_resultUntil && g_closing.empty())
         {
             if (!anyWants())
             {
@@ -401,6 +462,8 @@ void recorderMain()
         }
         sleepMs(kIdleMs);
     }
+    reap(true);   // (the disk threads finish within kLeaveSeconds now that g_run is false)
+    g_active.store(false, std::memory_order_release);
     setLine("");
 }
 
@@ -428,8 +491,9 @@ Slot* join()
     got->gen.fetch_add(1);
     if (g_joined++ == 0)
     {
+        g_active.store(false, std::memory_order_release);   // (a Play edge seen just before the last leave)
         g_run.store(true);
-        g_thread = std::thread(recorderMain);
+        g_thread = std::thread(recorderMain, g_takeSerial.load(std::memory_order_acquire));
     }
     return got;
 }
@@ -457,41 +521,59 @@ void onBlock(Slot* s, bool playing, bool posValid, double pos, int frames)
     {
         s->havePos = true;
         s->nextPos = pos + frames * kRatio;
-        g_readPos.store((uint64_t) std::llround(s->nextPos), std::memory_order_release);
     }
     else if (s->havePos)
         s->nextPos += frames * kRatio;
     const bool known = s->known, was = s->lastPlaying;
     s->known = true;
     s->lastPlaying = playing;
-    if (!known || was == playing) return;
 
-    if (playing)
+    if (known && was != playing)
     {
-        if (!posValid || g_active.load(std::memory_order_acquire) || state() != kStreaming) return;
-        uint32_t members = 0;
-        for (int i = 0; i < kMaxSlots; ++i)
-            if (g_slots[i].used.load(std::memory_order_relaxed) && g_slots[i].wants.load(std::memory_order_relaxed))
-                members |= 1u << i;
-        if (!members) return;
-        bool expected = false;
-        if (!g_active.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
-        g_startFrame.store((uint64_t) std::llround(pos), std::memory_order_relaxed);
-        g_endFrame.store(kNoEnd, std::memory_order_relaxed);
-        g_members.store(members, std::memory_order_relaxed);
-        g_takeSerial.fetch_add(1, std::memory_order_release);
+        if (playing)
+        {
+            if (posValid && !g_active.load(std::memory_order_acquire) && state() == kStreaming)
+            {
+                uint32_t members = 0;
+                for (int i = 0; i < kMaxSlots; ++i)
+                    if (g_slots[i].used.load(std::memory_order_relaxed) && g_slots[i].wants.load(std::memory_order_relaxed))
+                        members |= 1u << i;
+                bool expected = false;
+                if (members && g_active.compare_exchange_strong(expected, true, std::memory_order_acq_rel))
+                {
+                    g_startFrame.store((uint64_t) std::llround(pos), std::memory_order_relaxed);
+                    g_endFrame.store(kNoEnd, std::memory_order_relaxed);
+                    g_members.store(members, std::memory_order_relaxed);
+                    g_takeSerial.fetch_add(1, std::memory_order_release);
+                }
+            }
+        }
+        else if (g_active.load(std::memory_order_acquire) && hereKnown)
+        {
+            const uint64_t start = g_startFrame.load(std::memory_order_relaxed);
+            const uint64_t end = std::max<uint64_t>(start, (uint64_t) std::llround(here));
+            uint64_t expected = kNoEnd;
+            g_endFrame.compare_exchange_strong(expected, end, std::memory_order_acq_rel);
+        }
     }
-    else
-    {
-        if (!g_active.load(std::memory_order_acquire) || !hereKnown) return;
-        const uint64_t start = g_startFrame.load(std::memory_order_relaxed);
-        const uint64_t end = std::max<uint64_t>(start, (uint64_t) std::llround(here));
-        uint64_t expected = kNoEnd;
-        g_endFrame.compare_exchange_strong(expected, end, std::memory_order_acq_rel);
-    }
+    // Only during a take, and after any end above (the recorder reads this first, then the end).
+    if (posValid && g_active.load(std::memory_order_acquire))
+        g_readPos.store((uint64_t) std::llround(s->nextPos), std::memory_order_release);
 }
 
 void setInternal(bool internal) { g_internal.store(internal, std::memory_order_relaxed); }
+
+bool takeActive() { return g_active.load(std::memory_order_acquire); }
+
+Window copyWindow(uint64_t cursor, uint64_t end, uint64_t w, uint64_t readPos)
+{
+    Window win;
+    win.limit = std::min({w, end, readPos});
+    const uint64_t keep = (uint64_t) kRingFrames - kRingMargin;
+    const uint64_t oldest = w > keep ? w - keep : 0;
+    if (cursor < oldest && cursor < end) win.lost = std::min(oldest, end) - cursor;
+    return win;
+}
 
 uint32_t lineSerial() { return g_lineSerial.load(std::memory_order_acquire); }
 
@@ -532,5 +614,8 @@ std::string fileName(uint32_t mask, const char* sample)
 }
 
 void testHoldCopy(bool hold) { g_hold.store(hold); }
+void testHoldDisk(bool hold) { g_holdDisk.store(hold); }
+void testFifoFrames(int frames) { g_fifoFrames.store(frames); }
+uint64_t testReadPos() { return g_readPos.load(); }
 
 } // namespace dtb::rec
