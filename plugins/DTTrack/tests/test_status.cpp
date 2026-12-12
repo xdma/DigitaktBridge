@@ -61,6 +61,18 @@ int main()
                   fits(sampleLine(17, 0, -1, nullptr, kDigitakt1)),
               "dt1: MIDI to Track 9-16 is off, and says it is unsupported");
     }
+    {
+        using dtb::kDigitone2;
+        const Status a = compute(kStreaming, false, -1, bit(1), 0, kDigitone2);
+        check(a.msg == kAudioOnly && text(a, kDigitone2) == "Digitone II: audio only (beta)" && fits(text(a, kDigitone2)),
+              "audio_only: connected says the device and audio only");
+        check(compute(kStreaming, false, -1, bit(17) | bit(20), 0, kDigitone2).msg == kAudioOnly,
+              "audio_only: the returns and Input are there");
+        check(compute(kStreaming, false, -1, bit(5), bit(5), kDigitone2).msg == kAlsoOnOther, "audio_only: warnings still come first");
+        check(sampleLine(0, bit(1), -1, nullptr, kDigitone2) == "No MIDI: audio only" &&
+                  sampleLine(5, bit(1), -1, nullptr, kDigitone2) == "No MIDI: audio only",
+              "audio_only: the sample line says no MIDI, whatever MIDI is set to");
+    }
     check(compute(1, true, 0, bit(1), bit(1)).msg == kSearching, "not_streaming: no warnings while searching");
     bool round = true;
     for (int m = 0; m < kNumMsg; ++m)

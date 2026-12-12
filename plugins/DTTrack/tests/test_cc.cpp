@@ -216,6 +216,7 @@ int main()
         check(s1.inbound(59, 5, w, val, kDigitakt1) == -1, "dt1_cc_map: no LSBs on a DT1");
         check(s1.inbound(12, 5, w, val, kDigitakt1) == -1, "dt1_cc_map: CC 12 is not chorus on a DT1");
         check(s1.inbound(81, 40, w, val, dtb::kNoDevice) == -1, "no_device: inbound CCs are ignored while no Digitakt is found");
+        check(s1.inbound(81, 40, w, val, dtb::kDigitone2) == -1, "audio_only: inbound CCs are ignored on a Digitone II");
         int dt1Codes = 0;
         for (int i = 0; i < kDestCount; ++i) dt1Codes += kDestCodes1[i] >= 0;
         check(dt1Codes == 29, "dt1_cc_map: None + the 28 destinations the DT1's DEST encoder sent");
@@ -227,6 +228,15 @@ int main()
         s1.process(w, 0, kBlock, k1, dtb::kDigitakt2);
         s1.process(w, 0, kBlock, k1, dtb::kDigitakt2);
         check(k1.got.empty(), "dt1_cc_map: no device known, then a new one: no sends");
+
+        // An audio-only device: nothing goes out, however the knobs turn.
+        k1.got.clear();
+        for (int i = 0; i < 4; ++i)
+        {
+            w[index("f_freq")] = 40 + i;
+            s1.process(w, 0, kBlock * 1000, k1, dtb::kDigitone2);
+        }
+        check(k1.got.empty(), "audio_only: no CCs to a Digitone II");
     }
 
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);

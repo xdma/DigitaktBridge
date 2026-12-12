@@ -141,6 +141,11 @@ model = index.get("Model", -1)
 DT2_ONLY = "IndexedEnabling/0/2/Parameter %d" % model
 DT1_ONLY = "IndexedEnabling/1/2/Parameter %d" % model
 check(model >= 0, "Model parameter exists")
+# an audio-only device (Digitone II): what sends MIDI hidden by Audio Only, each knob page's note shown with it
+audio = index.get("Audio Only", -1)
+WITH_MIDI = "IndexedEnabling/0/2/Parameter %d" % audio
+AUDIO_ONLY = "IndexedEnabling/1/2/Parameter %d" % audio
+check(audio >= 0, "Audio Only parameter exists")
 
 
 def handles(entry):
@@ -154,8 +159,9 @@ main_btn = {bound_param(e): e for e in main_btns if bound_param(e) not in twice}
 src = index["Src Main"]
 hidden = [src + t for t in range(9, 17)] + [src + 17, src + 18, src + 19]
 check(all(handles(main_btn[p]) == [DT2_ONLY] for p in hidden), "MAIN: pads 9-16, DELAY, REVERB, CHORUS hidden on a DT1")
-kept = [src + t for t in range(1, 9)] + [index["Read"], index["Rec"], index["Rec All"], index["Rec Int"]]
-check(all(handles(main_btn[p]) == [] for p in kept), "MAIN: pads 1-8, READ, REC, ALL, INT always shown")
+kept = [src + t for t in range(1, 9)] + [index["Rec"], index["Rec All"], index["Rec Int"]]
+check(all(handles(main_btn[p]) == [] for p in kept), "MAIN: pads 1-8, REC, ALL, INT always shown")
+check(handles(main_btn[index["Read"]]) == [WITH_MIDI], "MAIN: READ hidden on an audio-only device")
 pad9 = rect(main_btn[src + 9]["bounds"]["bounds"])
 for pname in twice:
     both = [e for e in main_btns if bound_param(e) == pname]
@@ -172,9 +178,24 @@ def slot(tab, pname):
     return next(e for e in by_tab[tab] if e["componentData"]["type"] in defs and bound_param(e) == index[pname])
 
 
-check(handles(slot("FX", "Chorus")) == [DT2_ONLY] and all(handles(slot("FX", n)) == [] for n in ("Delay", "Reverb", "Drive")),
-      "FX: only Chorus hidden on a DT1")
-check(all(handles(slot("LFO3", n)) == [DT2_ONLY] for n in KNOBS["LFO3"]), "LFO3: its knobs hidden on a DT1")
+check(handles(slot("FX", "Chorus")) == [DT2_ONLY, WITH_MIDI] and
+      all(handles(slot("FX", n)) == [WITH_MIDI] for n in ("Delay", "Reverb", "Drive")),
+      "FX: only Chorus hidden on a DT1, all hidden on an audio-only device")
+check(all(handles(slot("LFO3", n)) == [DT2_ONLY, WITH_MIDI] for n in KNOBS["LFO3"]), "LFO3: its knobs hidden on a DT1")
+check(all(handles(slot("MAIN", n)) == [] for n in ("Volume", "Extra")) and
+      all(handles(slot("MAIN", n)) == [WITH_MIDI] for n in ("Transpose", "MIDI")),
+      "MAIN: Volume and Extra always shown, Transpose and MIDI hidden on an audio-only device")
+knob_pages = [t for t in KNOBS if t not in ("MAIN", "LFO3", "FX")]
+check(all(handles(slot(t, n)) == [WITH_MIDI] for t in knob_pages for n in KNOBS[t]),
+      "SRC, FLTR, AMP, LFO1, LFO2: knobs hidden on an audio-only device")
+for t in KNOBS:
+    anotes = [e for e in by_tab[t] if e["componentData"]["type"] == "Label" and bound_param(e) == audio]
+    want = 0 if t == "MAIN" else 1
+    check(len(anotes) == want and all(e["componentData"]["data"]["type"] == "Value" and handles(e) == [AUDIO_ONLY]
+                                      for e in anotes), "%s: %s" % (t, "no Audio Only note" if t == "MAIN"
+                                                                    else "the Audio Only note, shown only on an audio-only device"))
+check(all(audio not in q.values() for q in [m["Q-Links"] for m in ql["Screen Mode Q-Links"]["map"]] + [ql["Program Mode Q-Links"]]),
+      "no Q-Link on Audio Only")
 notes = [e for e in by_tab["LFO3"] if e["componentData"]["type"] == "Label" and bound_param(e) == model]
 check(len(notes) == 1 and notes[0]["componentData"]["data"]["type"] == "Value" and handles(notes[0]) == [DT1_ONLY],
       "LFO3: the Model note, shown only on a DT1")

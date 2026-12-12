@@ -420,3 +420,24 @@ Digitakt II, two instances (Track 1; Tracks 2+3), both armed:
 - Not yet checked: the files on MPC audio tracks against the live sound; long takes (minutes); an SSD pulled
   during a take.
 
+## Step 15: Digitone II, audio only, beta (2026-12-12)
+
+Not measured: there is no Digitone II here. Users asked for it; the beta is for them to test.
+
+- Overwitch's `res/devices.json` (upstream master, checked 2026-12-12): Digitone II, pid 2868 (0x0B34),
+  Overbridge protocol 2.1, 8 inputs, 42 outputs. Its input and output track list (names and sample sizes) is
+  identical to the Digitakt II's, so `dn2_desc.h` is `dt2_desc.h` with the pid and name changed, and its frames go
+  into the ring unchanged. The engine at our pinned commit handles protocol 2.1 by version, not by device.
+- Audio only (device.h `audioOnly`): no MIDI target, no CCs in or out, so neither its CC map nor whether its MIDI
+  port shows up next to Overbridge matters yet. The MIDI worker looks for an ALSA client named "Digitakt" and so
+  never connects to a Digitone II.
+- New display parameter Audio Only (index 69, 1 with an audio-only device): the skin hides the knobs (MAIN keeps
+  Volume and Extra) and READ, and each knob page shows its text, "Audio only on Digitone II". Status message
+  kAudioOnly: "Digitone II: audio only (beta)".
+- To check with the first users: sound on all 21 pairs, no clicks over a long run, the tracks in the right pads.
+- Tonverk (looked at the same day, not done): Overwitch added it in Overbridge 3, isochronous USB, reverse
+  engineered (PR #109, merged as #119, OS 1.5.0 wire fix 7d9b309). 36 outputs: Main, Track 1-8, Bus 1-4, Send 1-3,
+  In A, In B, Click & Preview. Its manual (OS 1.4.0, appendix D) has a full CC table, but Overbridge mode is
+  "multitrack audio only" there and the USB modes exclude each other. It needs the new engine ported and never ran
+  on the MPC's USB stack: wait for the Digitone II beta's results.
+

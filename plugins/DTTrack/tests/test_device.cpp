@@ -3,6 +3,7 @@
 #include "source_set.h"
 
 #include <cstdio>
+#include <string>
 
 namespace {
 int g_failures = 0;
@@ -32,6 +33,10 @@ int main()
     check(trackCount(kDigitakt1) == 8 && trackCount(kDigitakt2) == 16 && trackCount(kNoDevice) == 16, "track counts");
     check(pairsOf(kDigitakt1) == (sources::kMain | 0x1feu | (1u << 20)), "DT1 pairs: Main, Track 1-8, Input");
     check(pairsOf(kDigitakt2) == sources::kAll, "DT2 pairs: all 21");
+    check(pairsOf(kDigitone2) == sources::kAll && trackCount(kDigitone2) == 16, "Digitone II: the Digitakt II's layout");
+    check(audioOnly(kDigitone2) && !audioOnly(kDigitakt1) && !audioOnly(kDigitakt2) && !audioOnly(kNoDevice),
+          "audio only: the Digitone II alone");
+    check(std::string(deviceName(kDigitone2)) == "Digitone II", "Digitone II: its name");
 
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;

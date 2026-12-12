@@ -75,6 +75,8 @@ enum ParamIndex
     kRecAll,                        // ALL: record every live instance (linked)
     kRecInt,                        // INT: record to the internal drive (linked)
     kRecLine,                       // display only: the REC line (recorder.h)
+    kAudioOnly,                     // display only: 1 with an audio-only device (device.h): the skin hides the
+                                    // knobs and READ and shows this text instead
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -154,6 +156,7 @@ public:
             addParam(p);
         }
         addParam(displayParam("d_rec", "Rec Line", 1023));
+        addParam(displayParam("audio_only", "Audio Only", 1));
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
@@ -161,7 +164,8 @@ public:
         static_assert(kStatus == 28 && kRead == 30 && kFirstLfo3 == 31, "the skin and tests know these indices");
         static_assert(kFirstFrame == 35 && kFirstSrc == 41 && kMidi == 62 && kModel == 63 && kGlobal == 64,
                       "the skin and tests know these indices");
-        static_assert(kRec == 65 && kRecAll == 66 && kRecInt == 67 && kRecLine == 68, "the skin and tests know these indices");
+        static_assert(kRec == 65 && kRecAll == 66 && kRecInt == 67 && kRecLine == 68 && kAudioOnly == 69,
+                      "the skin and tests know these indices");
         static_assert(dtb::kNumSources == dtb::sources::kNumSources, "one toggle per Overbridge pair");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
         addProgram("Main", {0, 0, kDefaultExtraMs, 0});
@@ -209,7 +213,7 @@ public:
         ccValues(v);
         sender_.rebaseline(v);
         for (bool& p : notifyPending_) p = false;
-        shownStatus_ = shownSample_ = shownModel_ = -1;   // tell the MPC both lines (and Model) again ...
+        shownStatus_ = shownSample_ = shownModel_ = shownAudioOnly_ = -1;   // tell the MPC both lines (and Model) again ...
         displayHold_ = kLoadHoldFrames;     // ... and once more after the MPC's load hold
     }
 
@@ -248,7 +252,12 @@ public:
         const dtb::Device dev = dtb::device();
         if (index == kStatus)
         {
-            out = dtb::status::text(statusNow(playedMask(), currentMidiTrack(), dev));
+            out = dtb::status::text(statusNow(playedMask(), currentMidiTrack(), dev), dev);
+            return true;
+        }
+        if (index == kAudioOnly)   // shown by the skin only on an audio-only device, where the knobs would be
+        {
+            out = std::string("Audio only on ") + dtb::deviceName(dev);
             return true;
         }
         if (index == kModel)   // shown by the skin only on a first Digitakt, where LFO3's knobs would be
@@ -383,7 +392,7 @@ public:
         }
         if (displayHold_ > 0 && (displayHold_ -= n) <= 0)
         {
-            shownStatus_ = shownSample_ = shownModel_ = -1;
+            shownStatus_ = shownSample_ = shownModel_ = shownAudioOnly_ = -1;
             for (int& v : toldSrc_) v = -1;
         }
         const int status = dtb::status::code(statusNow(mask, channel, dev));
@@ -392,7 +401,8 @@ public:
         // What the sample line depends on: the name (its serial) and which case it shows.
         const int midiChoice = getInt(kMidi);
         const uint32_t tracks = mask & dtb::sources::kTracks;
-        const uint32_t lineCase = channel >= 0 ? (uint32_t) channel + 1 : midiChoice == 1 ? 17u
+        const uint32_t lineCase = dtb::audioOnly(dev) ? 27u
+                                  : channel >= 0 ? (uint32_t) channel + 1 : midiChoice == 1 ? 17u
                                   : midiChoice >= 2 && midiChoice - 2 >= dtb::trackCount(dev)
                                     ? 19u + (uint32_t) (midiChoice - 2 - dtb::trackCount(dev))   // 19..26: one per track
                                   : (tracks & (tracks - 1)) ? 18u : 0u;
@@ -410,6 +420,14 @@ public:
             set(kModel, (float) model);
             notifyHostParameterChanged(kModel);
             shownModel_ = model;
+            ++told;
+        }
+        const int audioOnly = dtb::audioOnly(dev) ? 1 : 0;
+        if (audioOnly != shownAudioOnly_ && told < kMaxNotifications)
+        {
+            set(kAudioOnly, (float) audioOnly);
+            notifyHostParameterChanged(kAudioOnly);
+            shownAudioOnly_ = audioOnly;
             ++told;
         }
         if (sampleKey != shownSample_ && told < kMaxNotifications)
@@ -550,9 +568,11 @@ private:
     }
 
     // The Digitakt track MIDI goes to (-1: none). Not past this Digitakt's audio tracks: on a first
-    // Digitakt, channels 9-16 belong to its MIDI tracks (and often its FX and Auto channels).
+    // Digitakt, channels 9-16 belong to its MIDI tracks (and often its FX and Auto channels). None on
+    // an audio-only device.
     static int midiTrackFor(uint32_t mask, int midiChoice, dtb::Device dev)
     {
+        if (dtb::audioOnly(dev)) return -1;
         const int t = dtb::sources::midiTrack(mask, midiChoice);
         return t < dtb::trackCount(dev) ? t : -1;
     }
@@ -610,6 +630,7 @@ private:
     bool notifyPending_[dtb::cc::kCount] = {};   // set from the Digitakt, not yet told to the MPC
     int shownStatus_ = -1, shownSample_ = -1;    // what the MPC was last told the text lines are
     int shownModel_ = -1;                        // ... and Model
+    int shownAudioOnly_ = -1;                    // ... and Audio Only
     int displayHold_ = 0;
     int lastRead_ = -1;
     dtb::StreamReader reader_;

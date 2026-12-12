@@ -1,7 +1,8 @@
 # DT Track
 
 Plays one Digitakt track live on an MPC track, over USB (Overbridge), so each Digitakt track can get its own
-MPC effects. Works with a Digitakt II and with the first Digitakt (see "First Digitakt" below). You can also play that track from the MPC (pads, keyboard, sequencer) and shape it with the Q-Links.
+MPC effects. Works with a Digitakt II and with the first Digitakt (see "First Digitakt" below), and, as a beta,
+plays a Digitone II's audio (see "Digitone II (beta, audio only)"). You can also play that track from the MPC (pads, keyboard, sequencer) and shape it with the Q-Links.
 Prototype.
 
 ## Use
@@ -44,6 +45,22 @@ What a first Digitakt changes:
 - LFO Speed and Depth go out at 128 steps (the first Digitakt sends no fine CC for them, so DT Track sends it the
   coarse value only).
 - One Digitakt at a time: with both plugged in, the audio and the MIDI may each pick a different one.
+
+### Digitone II (beta, audio only)
+
+DT Track also plays a Digitone II's Overbridge audio: Main, Track 1-16, Delay, Reverb, Chorus and Input, the same
+pads as with a Digitakt II, with recording. Set the Digitone II's USB CONFIG to Overbridge. This is a beta: it
+was written without a Digitone II to test on, from the layout Overwitch publishes for it (the same as the Digitakt
+II's), and it has not been tried on a real unit yet.
+
+- Audio only: DT Track sends the Digitone II no notes, CCs or SysEx. Its sounds and CC numbers differ from the
+  Digitakt's, and they need the unit on the desk to be checked.
+- The screen says so: the status line reads "Digitone II: audio only (beta)", the second line "No MIDI: audio
+  only". On MAIN, Transpose, MIDI and READ disappear (Volume and Extra stay); the other pages show "Audio only on
+  Digitone II" instead of their knobs (their Q-Links still move the values, which go nowhere).
+- Play the Digitone II from its own sequencer or from an MPC MIDI track sent to it.
+- If something is wrong (no sound, clicks, wrong tracks), please report it with `/tmp/dttrack-status.txt` from the
+  MPC.
 
 ## Pages
 
@@ -137,7 +154,8 @@ same position:
 - Instances share one read timeline so they stay sample-aligned. Checked on the Mac only. Known weak spot: an
   instance added while it runs earlier in the host cycle than the ones already playing may stay one block
   (about 3 ms) behind; re-adding it fixes it. Only matters when summing correlated sources (Main plus a track).
-- Not done: sending audio to the Digitakt, Overbridge devices other than the Digitakt II and the first Digitakt.
+- Not done: sending audio to the Digitakt; MIDI to a Digitone II; Overbridge devices other than the Digitakt II,
+  the first Digitakt and the Digitone II (Tonverk needs Overwitch's new Overbridge 3 engine).
 
 On the MPC, `/tmp/dttrack-status.txt` (audio) and `/tmp/dttrack-midi.txt` (MIDI, sample names) show what is going on.
 

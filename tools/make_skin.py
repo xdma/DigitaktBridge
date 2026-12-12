@@ -160,7 +160,7 @@ def main():
     index = {n: i for i, n in enumerate(names)}
     if len(index) != len(names):
         sys.exit("parameter names are not unique")
-    needed = [n for page in KNOBS.values() for n in page] + ["Status", "Sample", "Read", "Model", "Src Main", "Src Input", "MIDI", "Global", "Rec", "Rec All", "Rec Int", "Rec Line"]
+    needed = [n for page in KNOBS.values() for n in page] + ["Status", "Sample", "Read", "Model", "Src Main", "Src Input", "MIDI", "Global", "Rec", "Rec All", "Rec Int", "Rec Line", "Audio Only"]
     missing = [n for n in needed if n not in index]
     if missing:
         sys.exit("no parameter named %s in params.json" % missing)
@@ -170,6 +170,11 @@ def main():
     # Model (1 with a first Digitakt): what it lacks is shown only at 0, the LFO3 note only at 1.
     dt2_only = ["IndexedEnabling/0/2/Parameter %d" % index["Model"]]
     dt1_only = ["IndexedEnabling/1/2/Parameter %d" % index["Model"]]
+    # Audio Only (1 with an audio-only device, device.h): what sends MIDI is hidden (the knobs, Transpose,
+    # MIDI, READ) and each knob page says why instead.
+    with_midi = ["IndexedEnabling/0/2/Parameter %d" % index["Audio Only"]]
+    audio_only = ["IndexedEnabling/1/2/Parameter %d" % index["Audio Only"]]
+    MAIN_AUDIO = {"Volume", "Extra"}   # MAIN's knobs that work without MIDI
 
     out = tempfile.mkdtemp(prefix="dttrack-skin-")
     specs = dt_art.text_specs() + ([dt_art.caption_spec("INVERT")] if into_build else [])
@@ -233,7 +238,8 @@ def main():
             for i, (caption, pname) in enumerate((("READ", "Read"), ("GLOBAL", "Global"))):
                 on, off = captioned("sw_" + caption.lower(), SWITCH_W, PAD_H, caption, SWITCH_GREY)
                 comps.append(button("Switch " + caption, index[pname], on, off, "%d %d %d %d" %
-                                    (SWITCH_X, PAD_Y + i * (PAD_H + GAP), SWITCH_W, PAD_H)))
+                                    (SWITCH_X, PAD_Y + i * (PAD_H + GAP), SWITCH_W, PAD_H),
+                                    with_midi if pname == "Read" else None))
             # RECORD section (recorder.h), framed in the background: REC, ALL, the drive switch (its caption
             # says which drive: DRIVE EXT off, DRIVE INT on), then the REC line. In the null-test build INVERT
             # takes REC's old place in the switch column.
@@ -258,7 +264,11 @@ def main():
         for x, pname in zip(xs, KNOBS[name]):
             p = index[pname]
             lacking = name == "LFO3" or pname == "Chorus"
-            comps.append(slot_entry(pname, knob_type(accent, p), p, x, dt2_only if lacking else None))
+            invalid = (dt2_only if lacking else []) + ([] if pname in MAIN_AUDIO else with_midi)
+            comps.append(slot_entry(pname, knob_type(accent, p), p, x, invalid or None))
+        if name != "MAIN":
+            comps.append(value_label("Audio Note", index["Audio Only"], "23 %d 1238 60" % (SLOT_Y + 40), 34.0, "ffffffff",
+                                     "horizontallyCentred verticallyCentred", audio_only))
         if name == "LFO3":
             comps.append(value_label("Note", index["Model"], "23 %d 1238 60" % (SLOT_Y + 40), 34.0, "ffffffff",
                                      "horizontallyCentred verticallyCentred", dt1_only))

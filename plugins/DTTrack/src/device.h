@@ -11,6 +11,12 @@
 //   - Other CC numbers for AMP and the FX sends, two LFOs, no chorus (cc_params.h).
 //   - SysEx (ping id 12, sample names) and USB interfaces as on the Digitakt II.
 //
+// Audio-only devices (beta, 2026-12-12): units DT Track has never been tested on. Only their
+// Overbridge audio is played; no notes, CCs or SysEx go to them and the skin hides the knobs and
+// says so (status_text.h, kAudioOnly). Their MIDI needs the unit on the desk to be checked.
+//   - Digitone II: Overbridge protocol 2.1 with exactly the Digitakt II's 42-channel layout
+//     (Overwitch's devices.json, pid 2868), so its frames go into the ring unchanged.
+//
 // Pure functions, any thread.
 #pragma once
 
@@ -23,7 +29,11 @@ enum Device : int
     kNoDevice = 0,   // none seen yet
     kDigitakt1,
     kDigitakt2,
+    kDigitone2,      // audio only (beta)
 };
+
+// No MIDI to this device: Overbridge audio only.
+inline bool audioOnly(Device d) { return d == kDigitone2; }
 
 namespace dt1 {
 
@@ -46,7 +56,7 @@ inline void toCanonical(const float* in, float* out)
 
 } // namespace dt1
 
-// Audio tracks MIDI may go to: 8 on a Digitakt (1), 16 on a Digitakt II (or none known yet).
+// Audio tracks: 8 on a Digitakt (1), 16 on a Digitakt II or Digitone II (or none known yet).
 inline int trackCount(Device d) { return d == kDigitakt1 ? dt1::kTracks : 16; }
 
 // The Overbridge pairs this Digitakt has (bit s = pair s, as in source_set.h).
@@ -54,7 +64,7 @@ inline uint32_t pairsOf(Device d) { return d == kDigitakt1 ? dt1::kPairs : (1u <
 
 inline const char* deviceName(Device d)
 {
-    return d == kDigitakt1 ? "Digitakt 1" : d == kDigitakt2 ? "Digitakt II" : "Digitakt";
+    return d == kDigitakt1 ? "Digitakt 1" : d == kDigitakt2 ? "Digitakt II" : d == kDigitone2 ? "Digitone II" : "Digitakt";
 }
 
 } // namespace dtb

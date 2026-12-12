@@ -208,7 +208,7 @@ public:
     }
 
     // Once per block: values = the parameters now. Sink: bool cc(ch, cc, value).
-    // dev: the Digitakt on the port (kNoDevice: none found yet, nothing goes out).
+    // dev: the Digitakt on the port (kNoDevice: none found yet; an audio-only device: nothing goes out).
     template <class Sink>
     void process(const int* values, int channel, int frames, Sink& sink, Device dev = kDigitakt2)
     {
@@ -219,7 +219,7 @@ public:
             dev_ = dev;
             takeBaseline(values);   // a new target keeps its sound; turns from now on go out at once
         }
-        if (quiet_ > 0 || channel < 0 || dev == kNoDevice)
+        if (quiet_ > 0 || channel < 0 || dev == kNoDevice || audioOnly(dev))
         {
             quiet_ = quiet_ > frames ? quiet_ - frames : 0;
             for (int i = 0; i < kCount; ++i) baseline_[i] = values[i];
@@ -246,7 +246,7 @@ public:
     // and its new value in `value`, or -1 (not ours, or inside the echo guard).
     int inbound(int ccNum, int ccValue, const int* values, int& value, Device dev = kDigitakt2)
     {
-        if (dev == kNoDevice) return -1;   // which numbers mean what depends on the model
+        if (dev == kNoDevice || audioOnly(dev)) return -1;   // which numbers mean what depends on the model
         for (int i = 0; i < kCount; ++i)
         {
             int v;
