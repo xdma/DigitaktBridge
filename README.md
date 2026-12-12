@@ -17,6 +17,13 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
 - Several instances share one USB connection. The USB thread takes about 8 % of one CPU core, and each extra
   instance costs very little.
 
+> **Beta: Digitone II, audio only.** [DT Track 1.2.0-beta.1](https://github.com/xdma/DigitaktBridge/releases/tag/v1.2.0-beta.1)
+> also plays a **Digitone II**'s Overbridge tracks (Main, Track 1–16, Delay, Reverb, Chorus, Input), with
+> recording. It was built without a Digitone II to test on, so it is **untested** on one, and it is **audio only**:
+> no notes, knobs or sample names go to the Digitone II, and the plugin's screen says so. If you have a Digitone
+> II, please try it and tell me how it went in [Issues](https://github.com/xdma/DigitaktBridge/issues) or under
+> the video. The beta lives on the `beta/digitone2` branch; with a Digitakt it works as 1.1.0.
+
 Status: **prototype**. It works on the author's MPC Live III with both Digitakts, but it is young: expect rough
 edges.
 
