@@ -59,8 +59,9 @@ II's), and it has not been tried on a real unit yet.
   only". On MAIN, Transpose, MIDI and READ disappear (Volume and Extra stay); the other pages show "Audio only on
   Digitone II" instead of their knobs (their Q-Links still move the values, which go nowhere).
 - Play the Digitone II from its own sequencer or from an MPC MIDI track sent to it.
-- If something is wrong (no sound, clicks, wrong tracks), please report it with `/tmp/dttrack-status.txt` from the
-  MPC.
+- Please check, and report what you find (a photo of the MAIN page helps): the status line connects; every pad
+  plays the right track; no clicks or dropouts over a long session; the track pads' level against MAIN (DT Track
+  adds +9 dB to everything but Main, measured on Digitakts) and any clipping, also in recorded WAV files.
 
 ## Pages
 

@@ -89,9 +89,9 @@ inline std::string text(Status s, Device dev = kDigitakt2)
     switch (s.msg)
     {
         case kStopped: return "Not running";
-        case kSearching: return "Looking for the Digitakt (USB)";
+        case kSearching: return "Looking for Digitakt/Digitone";
         case kStarting: return "Starting Overbridge...";
-        case kUsbError: return "USB error: replug the Digitakt";
+        case kUsbError: return "USB error: replug the device";
         case kConnected: return "Connected: Digitakt II";
         case kConnectedDt1: return "Connected: Digitakt 1";
         case kAudioOnly: return std::string(deviceName(dev)) + ": audio only (beta)";

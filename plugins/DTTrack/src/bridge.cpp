@@ -314,6 +314,11 @@ void managerMain()
         }
 
         g_device.store(desc == &DT1_DESC ? kDigitakt1 : desc == &DN2_DESC ? kDigitone2 : kDigitakt2);
+#ifdef DTTRACK_TEST_AUDIO_ONLY
+        // Test builds only (build.py --define DTTRACK_TEST_AUDIO_ONLY=1): a Digitakt II plays as a
+        // Digitone II, to see the audio-only screen and the no-MIDI path on the MPC without one.
+        if (g_device.load() == kDigitakt2) g_device.store(kDigitone2);
+#endif
         g_live.store(g_device.load());
         g_outputs = (int) desc->outputs;   // (the engine thread starts after this)
         g_state.store(kStarting);
