@@ -22,7 +22,7 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
 > recording. It was built without a Digitone II to test on, so it is **untested** on one, and it is **audio only**:
 > no notes, knobs or sample names go to the Digitone II, and the plugin's screen says so. If you have a Digitone
 > II, please try it and tell me how it went in [Issues](https://github.com/xdma/DigitaktBridge/issues) or under
-> the video. The beta lives on the `beta/digitone2` branch; with a Digitakt it works as 1.1.0.
+> the video. With a Digitakt it works as 1.1.0.
 
 Status: **prototype**. It works on the author's MPC Live III with both Digitakts, but it is young: expect rough
 edges.
