@@ -67,6 +67,7 @@ double sharedTarget(double own) { return own; }
 #include "ow_engine.h"
 #include "dt1_desc.h"
 #include "dt2_desc.h"
+#include "dn2_desc.h"
 #include "usb_dl.h"
 
 // ---- Pieces of Overwitch (overwitch.c / libsamplerate) the engine links to ----
@@ -254,7 +255,8 @@ void writeStatus(double& lastT, uint64_t& lastW)
     rename(tmp, kStatusPath);
 }
 
-// The first Digitakt II or Digitakt (1) in Overbridge mode; its descriptor into desc.
+// The first Digitakt II, Digitakt (1) or Digitone II (audio only) in Overbridge mode; its
+// descriptor into desc.
 bool findDevice(uint8_t& bus, uint8_t& address, const ow_device_desc*& desc)
 {
     libusb_context* ctx = nullptr;
@@ -266,9 +268,10 @@ bool findDevice(uint8_t& bus, uint8_t& address, const ow_device_desc*& desc)
     {
         libusb_device_descriptor dd;
         if (libusb_get_device_descriptor(list[i], &dd)) continue;
-        if (dd.idVendor == 0x1935 && (dd.idProduct == DT2_DESC.pid || dd.idProduct == DT1_DESC.pid))
+        if (dd.idVendor == 0x1935 && (dd.idProduct == DT2_DESC.pid || dd.idProduct == DT1_DESC.pid
+                                      || dd.idProduct == DN2_DESC.pid))
         {
-            desc = dd.idProduct == DT1_DESC.pid ? &DT1_DESC : &DT2_DESC;
+            desc = dd.idProduct == DT1_DESC.pid ? &DT1_DESC : dd.idProduct == DN2_DESC.pid ? &DN2_DESC : &DT2_DESC;
             bus = libusb_get_bus_number(list[i]);
             address = libusb_get_device_address(list[i]);
             found = true;
@@ -304,13 +307,19 @@ void managerMain()
         if (!findDevice(bus, address, desc))
         {
             g_live.store(kNoDevice);
-            snprintf(g_error, sizeof g_error, "Digitakt not found (USB CONFIG = Overbridge?)");
+            snprintf(g_error, sizeof g_error, "Digitakt / Digitone II not found (USB CONFIG = Overbridge?)");
             writeStatus(lastT, lastW);
             sleepWhileRunning(1.0);
             continue;
         }
 
-        g_device.store(desc == &DT1_DESC ? kDigitakt1 : kDigitakt2);
+        g_device.store(desc == &DT1_DESC ? kDigitakt1 : desc == &DN2_DESC ? kDigitone2 : kDigitakt2);
+#ifdef DTTRACK_TEST_AUDIO_ONLY
+        // Test builds only (build.py --define DTTRACK_TEST_AUDIO_ONLY=1): any Digitakt plays as a
+        // Digitone II (its own frames, its own layout), to see the audio-only screen and the no-MIDI
+        // path on the MPC without one.
+        g_device.store(kDigitone2);
+#endif
         g_live.store(g_device.load());
         g_outputs = (int) desc->outputs;   // (the engine thread starts after this)
         g_state.store(kStarting);

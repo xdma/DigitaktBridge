@@ -1,10 +1,10 @@
 // status_text.h - what DT Track's two text lines on MAIN say.
 //
-// Line 1 (status): the connection (and which Digitakt), a warning that a source this Digitakt
+// Line 1 (status): the connection (and which Digitakt; an audio-only device says so), a warning that a source this Digitakt
 // does not have is on (a first Digitakt: Track 9-16, Delay, Reverb, Chorus), or a warning that a
 // source of this instance is doubled by another live DT Track (the same pair on both, or Main on one and a track or return on the
 // other: Main holds them already). Line 2 (sample): the MIDI track's sample name, or why no MIDI
-// goes out. The MPC copies display text into 32 bytes: every text here is ASCII and at most 31.
+// goes out (on an audio-only device: that it gets no MIDI). The MPC copies display text into 32 bytes: every text here is ASCII and at most 31.
 //
 // The status is shown through a display parameter whose value is code(): a new message or pair is
 // a new value, so the MPC asks for the text again.
@@ -24,6 +24,7 @@ enum Msg : int
     kStopped = 0, kSearching, kStarting, kUsbError, kConnected, kNoMidiPort, kNoSource,
     kAlsoOnOther, kAlsoInMain, kMainDoubles,
     kConnectedDt1, kNotOnDt1,   // (appended 2026-11-26: codes are append-only)
+    kAudioOnly,                 // (appended 2026-12-12) connected to an audio-only device (device.h)
     kNumMsg
 };
 
@@ -62,6 +63,7 @@ inline Status compute(int bridgeState, bool midiPortUp, int midiTrack, uint32_t 
     if ((mask & sources::kMain) && (others & kInMain)) return {kMainDoubles, lowest(others & kInMain)};
     if ((others & sources::kMain) && (mask & kInMain)) return {kAlsoInMain, lowest(mask & kInMain)};
     if (midiTrack >= 0 && !midiPortUp) return {kNoMidiPort, 0};
+    if (audioOnly(dev)) return {kAudioOnly, 0};
     return {dev == kDigitakt1 ? kConnectedDt1 : kConnected, 0};
 }
 
@@ -81,16 +83,18 @@ inline std::string pairName(int pair)
     return "?";
 }
 
-inline std::string text(Status s)
+// dev: for kAudioOnly, which device (the only message that names one that is not a Digitakt).
+inline std::string text(Status s, Device dev = kDigitakt2)
 {
     switch (s.msg)
     {
         case kStopped: return "Not running";
-        case kSearching: return "Looking for the Digitakt (USB)";
+        case kSearching: return "Looking for Digitakt/Digitone";
         case kStarting: return "Starting Overbridge...";
-        case kUsbError: return "USB error: replug the Digitakt";
+        case kUsbError: return "USB error: replug the device";
         case kConnected: return "Connected: Digitakt II";
         case kConnectedDt1: return "Connected: Digitakt 1";
+        case kAudioOnly: return std::string(deviceName(dev)) + ": audio only (beta)";
         case kNotOnDt1: return pairName(s.pair) + ": not on Digitakt 1";
         case kNoMidiPort: return "Connected, MIDI port not found";
         case kNoSource: return "No source on";
@@ -104,6 +108,7 @@ inline std::string text(Status s)
 // midiChoice: 0 Auto, 1 Off, 2.. Track n. name: the MIDI track's sample name, or nullptr.
 inline std::string sampleLine(int midiChoice, uint32_t mask, int midiTrack, const char* name, Device dev = kDigitakt2)
 {
+    if (audioOnly(dev)) return "No MIDI: audio only";
     if (midiTrack >= 0)
     {
         std::string line = "T" + std::to_string(midiTrack + 1);

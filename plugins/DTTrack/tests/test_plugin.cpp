@@ -561,6 +561,32 @@ int main()
         check(p.e->getParameter(p.e, kModelIdx) == 0.0f, "model: 0 while no Digitakt is known");
         dtb::testSetDevice(dtb::kDigitakt2);
     }
+    {
+        // An audio-only device (Digitone II, device.h): says so on both lines, the skin's flag is set, no MIDI.
+        constexpr int kAudioIdx = 69;
+        Plug p;
+        check(paramName(p.e, kAudioIdx) == "Audio Only" && p.e->dispatcher(p.e, effCanBeAutomated, kAudioIdx, 0, nullptr, 0) == 0,
+              "audio_only: a hidden parameter, not automatable");
+        dtb::testSetState(dtb::kStreaming);
+        dtb::testSetDevice(dtb::kDigitone2);
+        clearAutomate();
+        p.process(2);
+        char text[64] = "";
+        p.e->dispatcher(p.e, effGetParamDisplay, kAudioIdx, 0, text, 0);
+        check(p.e->getParameter(p.e, kAudioIdx) == 1.0f && g_automate[kAudioIdx] >= 1 && std::string(text) == "Audio only on Digitone II",
+              "audio_only: 1 on a Digitone II, the host is told, the note names the device");
+        check(p.e->getParameter(p.e, 63) == 0.0f, "audio_only: Model stays 0 (the Digitakt II's layout)");
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
+        check(std::string(text) == "Digitone II: audio only (beta)", "audio_only: the status line names the device and says audio only");
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx + 1, 0, text, 0);
+        check(std::string(text) == "No MIDI: audio only", "audio_only: the sample line says no MIDI");
+        dtb::testSetDevice(dtb::kDigitakt2);
+        p.process(2);
+        check(p.e->getParameter(p.e, kAudioIdx) == 0.0f, "audio_only: 0 on a Digitakt II");
+        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
+        check(std::string(text) == "Connected: Digitakt II", "audio_only: a Digitakt II is connected as before");
+        dtb::testSetState(dtb::kStopped);
+    }
 
     const int freq = ccIndex("f_freq");
     dtb::midi::Port* qPort = nullptr;   // the port of instance q below, read after q is gone
