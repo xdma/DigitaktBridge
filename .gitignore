@@ -7,3 +7,5 @@ vendor/
 .DS_Store
 __pycache__/
 .superpowers/
+# local handoff notes and video footage
+docs/handoffs/
