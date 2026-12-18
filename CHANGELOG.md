@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0-beta.1 (2026-12-18)
+
+- MPC OS 3.11: BUILD creates named and coloured DT Track plugin tracks with independent effects chains.
+- POOL imports finished recording WAVs into the sample pool, not the timeline.
+- Added the DT Track Diagnostics launcher, Sounds tile and Track Edit icon.
+- Fixed a crash on New Project and duplicate playback while a new BUILD instance loads.
+- BUILD now reports when the DT Track controller script is missing.
+
+## 1.2.0-beta.1 (2026-12-12)
+
+- Added experimental Digitone II Overbridge audio and WAV recording, without MIDI control.
+  No Digitone II hardware verification.
+
 ## 1.1.0 (2026-12-04)
 
 - **Recording.** A RECORD section on MAIN: REC records this instance, ALL records every instance that has a

@@ -9,7 +9,7 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
 - Play the Digitakt track from the MPC's pads, keyboard and sequencer, and shape its sound with the Q-Links: the
   plugin's pages mirror the Digitakt's sections (SRC, FLTR, AMP, FX, LFO1–3).
 - Turning the Digitakt's encoders moves the plugin's knobs too.
-- **Recording** (new in 1.1.0): armed instances write what they play to one WAV file each, from the MPC's Play to
+- **Recording**: armed instances write what they play to one WAV file each, from the MPC's Play to
   its Stop, all sample-aligned, to an external drive or the internal one. The MPC itself cannot record a plugin
   track's audio.
 - Coming next: the **Syntakt**, the **Digitone** and the **Analog Heat** (the Overbridge devices the author has
@@ -26,6 +26,19 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
 
 Status: **prototype**. It works on the author's MPC Live III with both Digitakts, but it is young: expect rough
 edges.
+
+## DT Track 1.3 beta for MPC OS 3.11
+
+- [Download the standalone MPC installer](https://github.com/xdma/DigitaktBridge/releases/download/v1.3.0-beta.1/dt-track-1.3.0-beta.1-mpc.zip)
+  · [Release notes](https://github.com/xdma/DigitaktBridge/releases/tag/v1.3.0-beta.1).
+- **BUILD → CREATE** makes named, coloured MPC plugin tracks for the sources you select. Sources not already
+  covered are preselected; you can change the selection on the pads. Each track gets an independent effects chain.
+- **POOL** adds finished WAVs to the project's sample pool. It does not place clips on the timeline or record
+  MPC insert effects.
+- A **DT Track Diagnostics** launcher and new Sounds / Track Edit artwork are included.
+- The new workflow was tested on **MPC Live III, MPC OS 3.11.0.12, and a first-generation Digitakt**. BUILD,
+  POOL and the launcher are MPC 3.11 features; see [setup](#install). The
+  [stable 1.1.0 release](https://github.com/xdma/DigitaktBridge/releases/tag/v1.1.0) is still available.
 
 ## Videos
 
@@ -52,15 +65,15 @@ DT Track goes into the **`VST2 Plugins`** folder at the root of the MPC's **inte
 <internal drive>/VST2 Plugins/Shostak - VST - DT Track/VST/...
 ```
 
-Keep the folder name exactly as it is. Use the internal drive: on the author's MPC the USB drive is mounted
-`noexec`, and a plugin there cannot run.
+Keep the folder name exactly as it is. Use the internal drive: on MPC 3.10 the USB drive is mounted `noexec`, and
+a plugin there cannot run. (MPC 3.11 remounts it for plugins: the author loaded a test plugin from a USB drive.)
 
 **Over the network (tested).** With the MPC in developer mode (which starts its SSH server) and on the same
 network as your computer, the SDK's `mpc_remote.py` (in this repository's `deps/mpc-plugin-sdk` submodule) copies
 the plugin for you, from the downloaded zip or from your own build:
 
 ```bash
-python3 deps/mpc-plugin-sdk/tools/mpc_remote.py <mpc-ip> add dt-track-1.1.0-mpc.zip --drive 1
+python3 deps/mpc-plugin-sdk/tools/mpc_remote.py <mpc-ip> add dt-track-1.3.0-beta.1-mpc.zip --drive 1
 ```
 
 ```bash
@@ -77,6 +90,17 @@ Then, on the MPC:
 1. **Preferences → Enhancements (Beta)**: switch on **Enable Enhancements** and **External Plugin Support**.
 2. Restart the MPC app (it scans for plugins only on start).
 3. Add a plugin track and pick **Shostak – DT Track** under **External Plugins**.
+
+**MPC 3.11 extras (BUILD, POOL, the diagnostics tile).** DT Track installs its own MPC controller script
+(`MPC Documents/Devices/DT Track/`) and a launcher (`MPC Documents/Launchers/DT Track Diagnostics/`) on the
+internal drive the first time it loads. To use them:
+
+1. **Preferences → Enhancements**: switch on **Unverified Controller Scripts** (the script is not signed by Akai)
+   and **Launchers**.
+2. The MPC reads scripts only on start or when that switch changes: after the first DT Track load, switch
+   Unverified Controller Scripts off and on once (or restart the MPC app).
+
+Without them DT Track works as before; only BUILD and POOL need the script.
 
 To uninstall, delete the `Shostak - VST - DT Track` folder from `VST2 Plugins`.
 
@@ -100,7 +124,12 @@ To uninstall, delete the `Shostak - VST - DT Track` folder from `VST2 Plugins`.
 5. To record, use the **RECORD** section at the bottom of MAIN: tap REC on the instances you want (or ALL) and
    press Play on the MPC. Each one writes its own 48 kHz 24-bit WAV file until Stop, all sample-aligned, to
    `DT Track Recordings` on your external drive (DRIVE INT: the internal one). Load the files onto audio tracks
-   from the MPC browser. Details: [Recording](plugins/DTTrack/README.md#recording).
+   from the MPC browser. Details: [Recording](plugins/DTTrack/README.md#recording). With **POOL** on (MPC 3.11),
+   each finished take also goes straight into the project's sample pool.
+6. **BUILD** (MPC 3.11): set up one DT Track track, then tap BUILD on MAIN, pick the Digitakt tracks you want
+   their own MPC track for (the ones no DT Track plays yet are picked for you) and tap CREATE. The MPC makes a
+   track for each, named and coloured, with this DT Track's settings and its own source. See
+   [BUILD](plugins/DTTrack/README.md#build-and-pool-mpc-311).
 
 Every page and control is described in the **[plugin manual](plugins/DTTrack/README.md)**.
 
@@ -110,9 +139,11 @@ Every page and control is described in the **[plugin manual](plugins/DTTrack/REA
   played on the MPC also has the USB MIDI trip on top.
 - DT Track cannot read the Digitakt's current settings, so a knob may jump the first time you turn it.
 - No audio from the MPC to the Digitakt.
-- Only the Digitakt II and the first Digitakt for now; Syntakt, Digitone and Analog Heat support is planned.
+- Digitakt II and the first Digitakt support audio and MIDI. Digitone II support is audio only and untested on that device.
 - One Digitakt at a time.
-- Recordings hold the plugin's output before MPC effects, and are not placed on MPC tracks for you.
+- Recordings hold the plugin's output before MPC effects. POOL loads them into the sample pool, not onto tracks.
+- BUILD and POOL need MPC 3.11 and its Unverified Controller Scripts switch. Undoing a BUILD takes about three
+  Undo steps per track made.
 
 ## Build from source
 

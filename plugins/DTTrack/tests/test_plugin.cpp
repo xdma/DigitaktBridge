@@ -752,6 +752,24 @@ int main()
     testSourceSet();
     testRec();
     testGlobalVolume();
+    {
+        // Closing a project: nine instances alive, the audio thread running, then all closed while it
+        // still runs (the host stops processing first), twice (the link thread stops and starts again).
+        for (int round = 0; round < 2; ++round)
+        {
+            std::vector<Plug*> all;
+            for (int i = 0; i < 9; ++i) all.push_back(new Plug);
+            std::atomic<bool> stop{false};
+            std::thread audio([&] {
+                while (!stop.load()) for (Plug* q : all) q->process();
+            });
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            stop.store(true);
+            audio.join();
+            for (Plug* q : all) delete q;
+        }
+        check(true, "teardown: nine instances closed together, twice");
+    }
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

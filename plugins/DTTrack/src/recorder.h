@@ -22,6 +22,8 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace dtb::rec {
 
@@ -56,6 +58,11 @@ void onBlock(Slot* s, bool playing, bool posValid, double pos, int frames);
 
 // REC's INT (any thread): record to the internal drive instead of the biggest external one.
 void setInternal(bool internal);
+
+// Called on the take's disk thread when all its files are written and closed: (path, name) of each
+// file, name = "DT <HH-MM-SS> <file name>" (POOL, mpc_link.h). Set once, before any take.
+using TakeSaved = void (*)(const std::vector<std::pair<std::string, std::string>>& files);
+void setTakeSaved(TakeSaved fn);
 
 // A take is running (any thread): instances keep their slot's mask, gain and MIDI track current only
 // while they want recording or a take runs.

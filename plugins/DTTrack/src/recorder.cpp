@@ -46,6 +46,7 @@ std::atomic<uint32_t> g_members{0};
 std::atomic<uint64_t> g_readPos{0};   // during a take: the end of the last block the readers played
 
 std::atomic<bool> g_internal{false};
+std::atomic<TakeSaved> g_takeSaved{nullptr};
 std::atomic<bool> g_hold{false};
 std::atomic<bool> g_holdDisk{false};
 std::atomic<int> g_fifoFrames{0};      // tests: FIFO size for the next take (0: kFifoFrames)
@@ -233,6 +234,14 @@ void diskWork(Take* t)
             z -= (uint64_t) n;
         }
         if (!files[k]->close()) { fail(); return; }
+    }
+    const TakeSaved saved = g_takeSaved.load();
+    if (saved && deadline == 0.0)
+    {
+        const std::string time = t->stamp.size() >= 19 ? t->stamp.substr(11, 8) : t->stamp;
+        std::vector<std::pair<std::string, std::string>> list;
+        for (auto& m : t->members) list.push_back({folder + "/" + m->name + ".wav", "DT " + time + " " + m->name});
+        saved(list);
     }
 }
 
@@ -562,6 +571,7 @@ void onBlock(Slot* s, bool playing, bool posValid, double pos, int frames)
 }
 
 void setInternal(bool internal) { g_internal.store(internal, std::memory_order_relaxed); }
+void setTakeSaved(TakeSaved fn) { g_takeSaved.store(fn); }
 
 bool takeActive() { return g_active.load(std::memory_order_acquire); }
 

@@ -25,6 +25,11 @@ enum Msg : int
     kAlsoOnOther, kAlsoInMain, kMainDoubles,
     kConnectedDt1, kNotOnDt1,   // (appended 2026-11-26: codes are append-only)
     kAudioOnly,                 // (appended 2026-12-12) connected to an audio-only device (device.h)
+    kBuildPick,                 // (appended 2026-12-18) BUILD mode: pair = how many tracks are picked
+    kBuilding,                  //   a build runs: pair = tracks made so far
+    kBuilt,                     //   the build ended: pair = tracks made
+    kBuildFailed,               //   ... stopped early (the MPC's screen says why): pair = tracks made
+    kBuildNoScript,             //   CREATE without the script (mpc_link.h)
     kNumMsg
 };
 
@@ -100,6 +105,11 @@ inline std::string text(Status s, Device dev = kDigitakt2)
         case kNoSource: return "No source on";
         case kAlsoOnOther: return pairName(s.pair) + " also on another DT";
         case kAlsoInMain: return pairName(s.pair) + " also in a Main DT";
+        case kBuildPick: return "Pick tracks, then CREATE: " + std::to_string(s.pair);
+        case kBuilding: return "Building tracks: " + std::to_string(s.pair) + " made";
+        case kBuilt: return "Built " + std::to_string(s.pair) + (s.pair == 1 ? " track" : " tracks");
+        case kBuildFailed: return "BUILD stopped after " + std::to_string(s.pair);
+        case kBuildNoScript: return "BUILD needs the DT Track script";
         case kMainDoubles: return "Main doubles " + pairName(s.pair);
         default: return " ";
     }
