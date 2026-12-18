@@ -450,3 +450,48 @@ Not measured: there is no Digitone II here. Users asked for it; the beta is for 
   "multitrack audio only" there and the USB modes exclude each other. It needs the new engine ported and never ran
   on the MPC's USB stack: wait for the Digitone II beta's results.
 
+## Step 16: MPC 3.11, DT Link: BUILD, POOL, launcher (2026-12-17)
+
+MPC 3.11.0.12 on the Live III, first Digitakt, SDK pinned at release 1.2. Design: `docs/superpowers/specs/2026-12-17-dttrack-mpc-link-design.md`.
+
+- **Virtual MIDI port.** An ALSA sequencer user client port with SUBS caps is subscribed by the MPC within about
+  1 s and listed as "<client> <port>" ("DT Track Link"). DT Track opens it from a process-wide thread
+  (`mpc_link.cpp`), separate from the MIDI worker's client, so it exists without a Digitakt.
+- **Controller scripts.** `MPC Documents/Devices/<folder>/x.ini + x.lua`, read on app start or when Unverified
+  Controller Scripts is toggled; `OnLoad` runs when the port appears. Lua 5.4.7, no io/os, one shared interpreter,
+  `print` goes to `journalctl -u acvs`. SysEx arrives and is sent without F0/F7.
+- **Lua API, measured:** `mpc.project.LoadTrack(path, false, false)` replaces the *current* track;
+  `CreateTrack("Plugin")` adds one and makes it current, so create then load. `SaveTrack` writes a gzip `.xtk`
+  (inserts, sends, volume, the plugin's JUCE state). `ResetTrackChannelStrip` drops inserts and keeps the plugin.
+  Renaming (`Name.value`) and `SetTrackColour` work. `mpc.samples.AddSample` loads a 48 kHz 24-bit DT Track WAV.
+  Every call is undoable through `mpc.commandManager.Undo()`; a built track costs about three steps.
+- **New instances.** The template's state is loaded into each new instance, and the MPC rewrites loaded values
+  during the load hold. An instance created after the build started claims the next queued source in
+  `loadExtraState` (serial above the build floor) and applies it after the hold plus 0.25 s; it plays nothing
+  until then (else it doubled the template's source for about 0.75 s).
+- **Checked on the device:** BUILD of 2 and 3 tracks while a pattern played: tracks named, coloured, no inserts,
+  sources 1, 2, 3; no clicks, no resyncs, no underruns. POOL: the take in the pool, no clicks. The launcher tile
+  writes its report in under 0.5 s, 0 lines mentioning a password. LoadTrack while streaming disturbs no other
+  instance.
+- **Checked on 2026-12-18:**
+  - BUILD pre-selection: with Dt8's pad 8 off, BUILD on Dt1 lit only pad 8 ("Pick tracks, then CREATE: 1").
+  - Script switched off after its hello: the port stays subscribed, B gets no answer. After 8 s the status line
+    says "BUILD needs the DT Track script" and the next CREATE says it at once, until the script's next hello.
+  - SysEx from the Link port is not recorded: 12 hello messages sent to DT Track's port with `aplaymidi -p`
+    (DT Track answers each to the MPC) while the MPC recorded a MIDI track with input All: List Edit, view All,
+    "no events in list".
+  - A plugin on the USB drive loads: the MPC remounted the `noexec` exFAT drive without `noexec` when it loaded
+    the SDK's Stereo Delay from `/media/B6BF-BDE0/VST2 Plugins/` (after a restart, as for any new plugin).
+  - DTMulti's outputs 3-4: not re-tested. Akai's 3.11 host-behaviour.md says an instrument's extra output pairs
+    are rendered but not routed, as measured in step 5.
+- **Crash on New Project (fixed 2026-12-18, Tasker T-2261).** MPC 3.11 ends its own process on New Project and
+  systemd starts it again. The app crashed there (SEGV) four times. Core dumps (Akai's handler writes them to
+  `/data/coredumps` only while `/data/coredumps.enabled` exists) showed `exit()` calling
+  `dtb::midi::Worker::~Worker()` in the already unloaded plugin. The SDK's zig link has no `crtbeginS.o`, so nothing
+  called `__cxa_finalize` on `dlclose` and every static destructor outlived the plugin. 1.2 had it too: a loader that
+  only does `dlopen`, `dlclose`, `return 0` crashed with both. `src/dso_fini.cpp` now calls `__cxa_finalize` from
+  the plugin's own fini; `tools/check_undefined.sh` fails a build without it. On the device: the loader exits 0,
+  and New Project with a DT Track loaded ends the app cleanly ("Deactivated successfully").
+- **Open:** a resync counter jump (1 to 82) seen once during the first session, not reproduced after (Tasker
+  T-2259). Not checked: the track limit with UnlimitedTracks off (the script reports a CreateTrack that adds no
+  track as an error), a Digitakt II.

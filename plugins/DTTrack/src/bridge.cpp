@@ -41,14 +41,14 @@ double nowSeconds()
 
 // Desktop builds (host simulator): no Overbridge, the plugin outputs silence.
 namespace dtb {
-namespace { float g_silence[kRingFrames * kChannels]; InstanceStats g_slot; State g_testState = kStopped; Device g_testDevice = kDigitakt2; }
+namespace { float g_silence[kRingFrames * kChannels]; InstanceStats g_slot; std::atomic<State> g_testState{kStopped}; std::atomic<Device> g_testDevice{kDigitakt2}; }
 InstanceStats* acquire() { return &g_slot; }
 void release(InstanceStats*) {}
-void testSetState(State s) { g_testState = s; }
-void testSetDevice(Device d) { g_testDevice = d; }
-Device device() { return g_testDevice; }
-Device liveDevice() { return g_testDevice; }
-State state() { return g_testState; }
+void testSetState(State s) { g_testState.store(s); }
+void testSetDevice(Device d) { g_testDevice.store(d); }
+Device device() { return g_testDevice.load(); }
+Device liveDevice() { return g_testDevice.load(); }
+State state() { return g_testState.load(); }
 const float* ring() { return g_silence; }
 uint64_t written() { return 0; }
 bool model(Model&) { return false; }

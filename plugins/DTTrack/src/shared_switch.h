@@ -93,5 +93,6 @@ private:
 
 inline SharedWord g_recAll;        // REC's ALL: record every live instance
 inline SharedWord g_recInternal;   // REC's INT: record to the internal drive
+inline SharedWord g_recPool;       // REC's POOL: put takes into the MPC's sample pool (mpc_link.h)
 
 } // namespace dtb::link

@@ -109,10 +109,12 @@ for tab in tabs:
     if name == "MAIN":
         bound = sorted(bound_param(b) for b in buttons)
         want = sorted(list(range(index["Src Main"], index["Src Input"] + 1)) +
-                      [index["Src Main"], index["Src Input"], index["Read"], index["Global"],
-                       index["Rec"], index["Rec All"], index["Rec Int"]])
-        check(bound == want, "MAIN: 21 source pads (MAIN and INPUT twice: one per model), Read, Global, Rec, Rec All, "
-                             "Rec Int as buttons")
+                      [index["Src Main"], index["Src Input"]] +
+                      list(range(index["Pick Main"], index["Pick Input"] + 1)) +
+                      [index["Pick Main"], index["Pick Input"], index["Read"], index["Global"],
+                       index["Rec"], index["Rec All"], index["Rec Int"], index["Rec Pool"], index["Build"], index["Create"]])
+        check(bound == want, "MAIN: 21 source pads and 21 picks (MAIN and INPUT twice each: one per model), Read, "
+                             "Global, Rec, Rec All, Rec Int, Rec Pool, Build, Create as buttons")
         lines = sorted(bound_param(l) for l in labels)
         check(lines == sorted([index["Status"], index["Sample"], index["Rec Line"]]), "MAIN: the status, sample and REC lines")
         at = {bound_param(b): rect(b["bounds"]["bounds"]) for b in buttons}
@@ -127,7 +129,7 @@ for tab in tabs:
         drive = [b for b in buttons if bound_param(b) == index["Rec Int"]]
         check(len(drive) == 1 and drive[0]["componentData"]["data"]["onImage"] == "sw_drive_int.png" and
               drive[0]["componentData"]["data"]["offImage"] == "sw_drive_ext.png", "MAIN: the drive switch shows DRIVE INT / DRIVE EXT")
-        rec_params = {index["Rec"], index["Rec All"], index["Rec Int"], index["Rec Line"]}
+        rec_params = {index["Rec"], index["Rec All"], index["Rec Int"], index["Rec Pool"], index["Rec Line"]}
         mine = [e for e in comps[1:] if bound_param(e) in rec_params]
         rest = [e for e in comps[1:] if e not in mine]
         clash = [(m["componentData"]["name"], o["componentData"]["name"]) for m in mine for o in rest + mine
@@ -146,6 +148,11 @@ audio = index.get("Audio Only", -1)
 WITH_MIDI = "IndexedEnabling/0/2/Parameter %d" % audio
 AUDIO_ONLY = "IndexedEnabling/1/2/Parameter %d" % audio
 check(audio >= 0, "Audio Only parameter exists")
+# build mode (mpc_link.h): the source pads and READ shown at Build 0, the picks and CREATE at Build 1
+build = index.get("Build", -1)
+NORMAL = "IndexedEnabling/0/2/Parameter %d" % build
+BUILDING = "IndexedEnabling/1/2/Parameter %d" % build
+check(build >= 0, "Build parameter exists")
 
 
 def handles(entry):
@@ -155,23 +162,32 @@ def handles(entry):
 by_tab = {t["tabName"]: t["componentDefinition"]["componentsData"] for t in tabs}
 main_btns = [e for e in by_tab["MAIN"] if e["componentData"]["type"] == "Button"]
 twice = (index["Src Main"], index["Src Input"])
+twice = twice + (index["Pick Main"], index["Pick Input"])
 main_btn = {bound_param(e): e for e in main_btns if bound_param(e) not in twice}
-src = index["Src Main"]
-hidden = [src + t for t in range(9, 17)] + [src + 17, src + 18, src + 19]
-check(all(handles(main_btn[p]) == [DT2_ONLY] for p in hidden), "MAIN: pads 9-16, DELAY, REVERB, CHORUS hidden on a DT1")
-kept = [src + t for t in range(1, 9)] + [index["Rec"], index["Rec All"], index["Rec Int"]]
-check(all(handles(main_btn[p]) == [] for p in kept), "MAIN: pads 1-8, REC, ALL, INT always shown")
-check(handles(main_btn[index["Read"]]) == [WITH_MIDI], "MAIN: READ hidden on an audio-only device")
-pad9 = rect(main_btn[src + 9]["bounds"]["bounds"])
-for pname in twice:
-    both = [e for e in main_btns if bound_param(e) == pname]
-    dt1 = [rect(e["bounds"]["bounds"]) for e in both if handles(e) == [DT1_ONLY]]
-    dt2 = [rect(e["bounds"]["bounds"]) for e in both if handles(e) == [DT2_ONLY]]
-    check(len(both) == 2 and len(dt1) == 1 and len(dt2) == 1, "MAIN: %s once per model" % names[pname])
-    if dt1 and dt2:
-        check(dt1[0][1] == pad9[1] and dt1[0][1] < dt2[0][1], "MAIN: on a DT1, %s moves up to pads 9-16's row" % names[pname])
-dt1_row = sorted(rect(e["bounds"]["bounds"])[0] for e in main_btns if handles(e) == [DT1_ONLY])
-check(len(dt1_row) == 2 and dt1_row[0] == pad9[0], "MAIN: on a DT1, MAIN then INPUT side by side from the left")
+for first, mode, what in ((index["Src Main"], NORMAL, "source pads"), (index["Pick Main"], BUILDING, "picks")):
+    hidden = [first + t for t in range(9, 17)] + [first + 17, first + 18, first + 19]
+    check(all(handles(main_btn[p]) == [DT2_ONLY, mode] for p in hidden),
+          "MAIN %s: 9-16, DELAY, REVERB, CHORUS hidden on a DT1" % what)
+    check(all(handles(main_btn[first + t]) == [mode] for t in range(1, 9)), "MAIN %s: 1-8 shown on both models" % what)
+    pad9 = rect(main_btn[first + 9]["bounds"]["bounds"])
+    for pname in (first, first + 20):
+        both = [e for e in main_btns if bound_param(e) == pname]
+        dt1 = [rect(e["bounds"]["bounds"]) for e in both if handles(e) == [DT1_ONLY, mode]]
+        dt2 = [rect(e["bounds"]["bounds"]) for e in both if handles(e) == [DT2_ONLY, mode]]
+        check(len(both) == 2 and len(dt1) == 1 and len(dt2) == 1, "MAIN: %s once per model" % names[pname])
+        if dt1 and dt2:
+            check(dt1[0][1] == pad9[1] and dt1[0][1] < dt2[0][1], "MAIN: on a DT1, %s moves up to pads 9-16's row" % names[pname])
+    dt1_row = sorted(rect(e["bounds"]["bounds"])[0] for e in main_btns if handles(e) == [DT1_ONLY, mode])
+    check(len(dt1_row) == 2 and dt1_row[0] == pad9[0], "MAIN %s: on a DT1, MAIN then INPUT side by side from the left" % what)
+    same = [rect(main_btn[first + t]["bounds"]["bounds"]) for t in range(1, 17)]
+    check(same == [rect(main_btn[index["Src Main"] + t]["bounds"]["bounds"]) for t in range(1, 17)],
+          "MAIN %s: in the source pads' places" % what)
+kept = [index["Rec"], index["Rec All"], index["Rec Int"], index["Rec Pool"], index["Build"], index["Global"]]
+check(all(handles(main_btn[p]) == [] for p in kept), "MAIN: REC, ALL, INT, POOL, BUILD, GLOBAL always shown")
+check(handles(main_btn[index["Read"]]) == [WITH_MIDI, NORMAL], "MAIN: READ hidden on an audio-only device and in build mode")
+check(handles(main_btn[index["Create"]]) == [BUILDING] and
+      rect(main_btn[index["Create"]]["bounds"]["bounds"]) == rect(main_btn[index["Read"]]["bounds"]["bounds"]),
+      "MAIN: CREATE in READ's place, only in build mode")
 
 
 def slot(tab, pname):

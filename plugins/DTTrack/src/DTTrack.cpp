@@ -43,6 +43,7 @@
 #include "volume_link.h"
 #include "recorder.h"
 #include "shared_switch.h"
+#include "mpc_link.h"
 
 #include <atomic>
 #include <cmath>
@@ -77,6 +78,11 @@ enum ParamIndex
     kRecLine,                       // display only: the REC line (recorder.h)
     kAudioOnly,                     // display only: 1 with an audio-only device (device.h): the skin hides the
                                     // knobs and READ and shows this text instead
+    kBuild,                         // BUILD: build mode on MAIN (the pads pick tracks to make; mpc_link.h)
+    kCreate,                        // CREATE (build mode): every change makes the picked tracks
+    kFirstPick,                     // build mode's picks: one per Overbridge pair, like the source set
+    kAfterPick = kFirstPick + dtb::kNumSources,
+    kPool = kAfterPick,             // POOL: takes go into the MPC's sample pool (linked)
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -89,6 +95,8 @@ constexpr float kDefaultExtraMs = 4.0f;
 // a kick near -6 dBFS at Volume 0 dB; Main already sits there and gets none.
 constexpr float kMakeupDb = 9.0f;
 constexpr int kMaxNotifications = 24;     // parameter changes told to the MPC per block (Kolo's finding)
+constexpr int kClaimExtraFrames = 11025;  // BUILD: a queued source is applied this long after the load hold
+constexpr double kBuildResultSeconds = 5.0;   // how long the status line shows a build's result
 constexpr int kLoadHoldFrames = 22050;    // after a load the MPC keeps the saved display values this long   // margin to underruns was only 2.5-3 ms at 2 ms
 
 // Volume (dB) to gain; -40 dB on the knob is silence. Main plays at the Digitakt's own level, the rest with
@@ -157,6 +165,31 @@ public:
         }
         addParam(displayParam("d_rec", "Rec Line", 1023));
         addParam(displayParam("audio_only", "Audio Only", 1));
+        {
+            // MPC Link (2026-12-18): BUILD, CREATE, the picks and POOL. Touch only, never saved as on:
+            // build mode ends on load, CREATE is a press.
+            for (auto [id, name] : {std::pair<const char*, const char*>{"build", "Build"}, {"create", "Create"}})
+            {
+                mpc::Param p = mpc::boolParam(id, name, false);
+                p.automatable = false;
+                addParam(p);
+            }
+            static const char* ids[dtb::kNumSources] = {"pick_main", "pick_t1", "pick_t2", "pick_t3", "pick_t4",
+                "pick_t5", "pick_t6", "pick_t7", "pick_t8", "pick_t9", "pick_t10", "pick_t11", "pick_t12", "pick_t13",
+                "pick_t14", "pick_t15", "pick_t16", "pick_delay", "pick_reverb", "pick_chorus", "pick_input"};
+            static const char* names[dtb::kNumSources] = {"Pick Main", "Pick 1", "Pick 2", "Pick 3", "Pick 4",
+                "Pick 5", "Pick 6", "Pick 7", "Pick 8", "Pick 9", "Pick 10", "Pick 11", "Pick 12", "Pick 13",
+                "Pick 14", "Pick 15", "Pick 16", "Pick Delay", "Pick Reverb", "Pick Chorus", "Pick Input"};
+            for (int s = 0; s < dtb::kNumSources; ++s)
+            {
+                mpc::Param p = mpc::boolParam(ids[s], names[s], false);
+                p.automatable = false;
+                addParam(p);
+            }
+            mpc::Param pool = mpc::boolParam("rec_pool", "Rec Pool", false);
+            pool.automatable = false;
+            addParam(pool);
+        }
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
@@ -165,6 +198,8 @@ public:
         static_assert(kFirstFrame == 35 && kFirstSrc == 41 && kMidi == 62 && kModel == 63 && kGlobal == 64,
                       "the skin and tests know these indices");
         static_assert(kRec == 65 && kRecAll == 66 && kRecInt == 67 && kRecLine == 68 && kAudioOnly == 69,
+                      "the skin and tests know these indices");
+        static_assert(kBuild == 70 && kCreate == 71 && kFirstPick == 72 && kPool == 93,
                       "the skin and tests know these indices");
         static_assert(dtb::kNumSources == dtb::sources::kNumSources, "one toggle per Overbridge pair");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
@@ -175,6 +210,10 @@ public:
         recSlot_ = dtb::rec::join();
         dtb::link::g_recAll.join();
         dtb::link::g_recInternal.join();
+        dtb::link::g_recPool.join();
+        dtb::mpclink::join();
+        serial_ = dtb::mpclink::link().newSerial();
+        dtb::rec::setTakeSaved(&takeSaved);
         midi_ = dtb::midi::acquire();
         int v[dtb::cc::kCount];
         ccValues(v);
@@ -191,6 +230,10 @@ public:
         dtb::rec::leave(recSlot_);
         dtb::link::g_recAll.leave();
         dtb::link::g_recInternal.leave();
+        dtb::link::g_recPool.leave();
+        const int pending = pendingSource_.load();
+        if (pending >= 0) dtb::mpclink::link().unclaim(pending);
+        dtb::mpclink::leave();
     }
 
     void prepare(double sampleRate, int maxBlockSize) override
@@ -208,6 +251,10 @@ public:
         link_.baseline(get(kVolume));
         allLink_.baseline(getInt(kRecAll));
         intLink_.baseline(getInt(kRecInt));
+        poolLink_.baseline(getInt(kPool));
+        lastBuild_ = -1;      // build mode ends on a load (process() turns a loaded BUILD off)
+        lastCreate_ = -1;
+        for (int& v : toldPick_) v = -1;
         shownRecLine_ = -1;
         int v[dtb::cc::kCount];
         ccValues(v);
@@ -242,6 +289,17 @@ public:
         link_.markLoaded();
         allLink_.markLoaded();
         intLink_.markLoaded();
+        poolLink_.markLoaded();
+        // BUILD made this instance (it was created after the build started): take the source queued
+        // for it. It is applied once the MPC's load hold is over (process()).
+        dtb::mpclink::Link& l = dtb::mpclink::link();
+        const int next = l.nextSource();
+        if (!claimTried_ && next != dtb::mpclink::kNoSource && l.claim(next, serial_))
+        {
+            pendingFrames_ = kLoadHoldFrames + kClaimExtraFrames;
+            pendingSource_.store(next);
+        }
+        claimTried_ = true;
     }
 
     // Bipolar controls read as -64..63 (hi-res: -64.0..63.9), like on the Digitakt.
@@ -307,7 +365,10 @@ public:
         // others. process() never writes the toggles itself (a decision taken here can be stale by the
         // time it lands, and would race with the rule being applied); the next tap makes them consistent.
         const uint32_t pads = currentMask();
-        const uint32_t mask = dtb::sources::sanitize(pads);
+        // A new instance BUILD made plays nothing until its own source is applied (stepBuild()): the
+        // template's sources it was loaded with would double that track for a moment.
+        const bool pending = pendingSource_.load(std::memory_order_relaxed) >= 0;
+        const uint32_t mask = pending ? 0u : dtb::sources::sanitize(pads);
         const dtb::Device dev = dtb::device();         // the screen: the model last found
         const dtb::Device ccDev = dtb::liveDevice();   // CC numbers: only for the unit found now
         const int channel = midiTrackFor(mask, getInt(kMidi), dev);
@@ -437,6 +498,9 @@ public:
             shownSample_ = sampleKey;
             ++told;
         }
+        // MPC Link (mpc_link.h): BUILD mode, CREATE, and a source BUILD queued for this new instance.
+        stepBuild(pads, dev, n, told);
+
         // GLOBAL (volume_link.h). Not during the load hold: the MPC writes the loaded values again then.
         if (displayHold_ > 0)
         {
@@ -448,6 +512,8 @@ public:
         {
             stepSwitch(allLink_, kRecAll, dtb::link::g_recAll, told);
             stepSwitch(intLink_, kRecInt, dtb::link::g_recInternal, told);
+            stepSwitch(poolLink_, kPool, dtb::link::g_recPool, told);
+            dtb::mpclink::g_pool.store(dtb::link::g_recPool.read().value != 0, std::memory_order_relaxed);
             const dtb::link::VolumeLink::Action a = link_.step(getBool(kGlobal), get(kVolume), dtb::link::read());
             if (a.publish) dtb::link::publish(a.value);
             if (a.adopt && told < kMaxNotifications)
@@ -509,7 +575,7 @@ private:
         info.name         = "DT Track";
         info.vendor       = "Shostak";
         info.uniqueId     = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);
-        info.version      = 1100;
+        info.version      = 1300;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -563,6 +629,16 @@ private:
     // The status line now (any thread: atomics only).
     dtb::status::Status statusNow(uint32_t mask, int midiTrack, dtb::Device dev) const
     {
+        using namespace dtb::status;
+        if (getBool(kBuild)) return {kBuildPick, __builtin_popcount(pickedMask())};
+        const dtb::mpclink::Link::Progress p = dtb::mpclink::link().progress();
+        if (p.running) return {kBuilding, p.made};
+        if (p.result != dtb::mpclink::Link::kNone && dtb::nowSeconds() - p.resultAt < kBuildResultSeconds)
+        {
+            if (p.result == dtb::mpclink::Link::kDone) return {kBuilt, p.made};
+            if (p.result == dtb::mpclink::Link::kFailed) return {kBuildFailed, p.made};
+            return {kBuildNoScript, 0};
+        }
         const uint32_t others = slot_ ? slot_->othersMask.load(std::memory_order_relaxed) : 0;
         return dtb::status::compute((int) dtb::state(), dtb::midi::state() == dtb::midi::kConnected, midiTrack, mask, others, dev);
     }
@@ -583,6 +659,78 @@ private:
         char name[dtb::midi::kNameMax];
         const bool known = midiTrack >= 0 && dtb::midi::sampleName(midiTrack, name, sizeof name, nullptr);
         return dtb::status::sampleLine(midiChoice, mask, midiTrack, known ? name : nullptr, dev);
+    }
+
+    uint32_t pickedMask() const
+    {
+        uint32_t m = 0;
+        for (int s = 0; s < dtb::kNumSources; ++s)
+            if (getBool(kFirstPick + s)) m |= 1u << s;
+        return m;
+    }
+
+    // BUILD (mpc_link.h), once per block on the audio thread: atomics and parameters only.
+    //  - BUILD on: pick the device's tracks that no live instance plays yet (the user changes the picks).
+    //    A loaded BUILD (a project saved in build mode) is turned off.
+    //  - CREATE pressed in build mode: ask the link thread for a build of the picks, leave build mode.
+    //  - a source BUILD queued for this instance: apply it after the load hold, then tell the link.
+    void stepBuild(uint32_t pads, dtb::Device dev, int n, int& told)
+    {
+        const int build = getInt(kBuild);
+        if (displayHold_ > 0 && build)
+        {
+            set(kBuild, 0.0f);
+            notifyHostParameterChanged(kBuild);
+            lastBuild_ = 0;
+        }
+        else if (build != lastBuild_)
+        {
+            if (build && lastBuild_ == 0)
+            {
+                const uint32_t others = slot_ ? slot_->othersMask.load(std::memory_order_relaxed) : 0;
+                const uint32_t missing = dtb::sources::kTracks & dtb::pairsOf(dev) & ~(pads | others);
+                for (int s = 0; s < dtb::kNumSources; ++s) set(kFirstPick + s, ((missing >> s) & 1u) ? 1.0f : 0.0f);
+            }
+            lastBuild_ = build;
+        }
+        const int create = getInt(kCreate);
+        if (lastCreate_ < 0) lastCreate_ = create;
+        else if (create != lastCreate_)
+        {
+            lastCreate_ = create;
+            const uint32_t picks = pickedMask() & dtb::pairsOf(dev);
+            if (build && displayHold_ <= 0 && picks)
+            {
+                dtb::mpclink::requestBuild(picks, dtb::audioOnly(dev));
+                set(kBuild, 0.0f);
+                notifyHostParameterChanged(kBuild);
+                lastBuild_ = 0;
+            }
+        }
+        for (int s = 0; s < dtb::kNumSources && told < kMaxNotifications; ++s)
+        {
+            const int on = getBool(kFirstPick + s) ? 1 : 0;
+            if (toldPick_[s] == on) continue;
+            notifyHostParameterChanged(kFirstPick + s);
+            toldPick_[s] = on;
+            ++told;
+        }
+        const int pending = pendingSource_.load();
+        if (pending >= 0 && displayHold_ <= 0 && (pendingFrames_ -= n) <= 0)
+        {
+            lastLegacySource_.store(pending);
+            set(kSource, (float) pending);
+            applyMask(1u << pending);
+            for (int& v : toldSrc_) v = -1;   // tell the MPC every pad again
+            dtb::mpclink::link().applied(pending);
+            pendingSource_.store(-1);
+        }
+    }
+
+    // POOL: the take's files go into the MPC's sample pool (the recorder's disk thread).
+    static void takeSaved(const std::vector<std::pair<std::string, std::string>>& files)
+    {
+        if (dtb::mpclink::g_pool.load(std::memory_order_relaxed)) dtb::mpclink::link().addTakes(files);
     }
 
     uint32_t currentMask() const
@@ -643,6 +791,14 @@ private:
     int recInternal_ = -1;                // INT as last given to the recorder
     std::atomic<int> lastLegacySource_{1};  // the legacy Source as last seen (its default: Track 1)
     int toldSrc_[dtb::kNumSources] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    // MPC Link
+    dtb::link::SwitchLink poolLink_;
+    uint32_t serial_ = 0;          // this instance's place in creation order (mpc_link.h: claim())
+    bool claimTried_ = false;      // only the first state load may claim a BUILD source
+    std::atomic<int> pendingSource_{-1};   // the source BUILD queued for this new instance, not applied yet
+    int pendingFrames_ = 0;
+    int lastBuild_ = -1, lastCreate_ = -1;
+    int toldPick_[dtb::kNumSources] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 };
 
 MPC_PLUGIN_ENTRY(DTTrack)

@@ -79,6 +79,8 @@ Q-Links turn the four knobs at the bottom of the page.
 | REC | (RECORD section, at the bottom) Record this instance: from the MPC's Play to its Stop, what it plays (its pads summed, at its Volume) goes to its own WAV file. See [Recording](#recording) |
 | ALL | Record every DT Track that has a source on, whether or not its REC is on. Linked: tapping it in one instance sets it in all |
 | DRIVE EXT / DRIVE INT | DRIVE EXT (default): takes go to the external drive with the most free space (internal if none). DRIVE INT: to the internal drive. Linked like ALL |
+| POOL | (RECORD section, MPC 3.11) Each finished take also goes into the project's sample pool, named `DT <time> <file>`. Linked like ALL. Needs the DT Track script (see [BUILD and POOL](#build-and-pool-mpc-311)) |
+| BUILD | Build mode: the pads turn teal and pick Digitakt tracks to make MPC tracks for; READ's place shows CREATE. Tap BUILD again to leave. See [BUILD and POOL](#build-and-pool-mpc-311) |
 | REC line | Where the next take goes (`REC -> B6BF-BDE0 898 GB free`), the running take (`REC 1:23 x5`), then its result (`Saved 5 files`, `REC: disk full`, `REC: gap in take`, `REC stopped: USB lost`, `REC: no drive`) |
 | Volume | Output gain, dB (the sum is not scaled: Volume sets the level). Tracks, FX returns and Input get +9 dB on top, so 0 dB is about as loud as the Digitakt's Main (which leaves the Digitakt after its master section and gets none) |
 | Extra | Safety latency on top of the automatic minimum, ms (default 4). Raise it if you hear clicks. All instances use the largest Extra any of them has |
@@ -142,7 +144,38 @@ same position:
 - DRIVE EXT picks the external drive (USB SSD, SD card) with the most free space and falls back to the
   internal drive when none is plugged in; DRIVE INT always uses the internal drive. The REC line shows which
   one and how much space is free before you start.
-- The files are not put on MPC tracks for you (a plugin cannot create tracks): load them from the MPC browser.
+- The files are not put on MPC tracks for you: load them from the MPC browser, or turn on POOL (MPC 3.11) to
+  have each take added to the sample pool.
+
+## BUILD and POOL (MPC 3.11)
+
+MPC 3.11 lets a controller script run MPC commands. DT Track ships one: on its first load it writes
+`MPC Documents/Devices/DT Track/dtTrack.{ini,lua}` on the internal drive, and talks to it over its own virtual
+MIDI port, "DT Track Link". Switch on **Preferences → Enhancements → Unverified Controller Scripts**, then switch
+it off and on once after the first DT Track load (the MPC reads scripts only on start or on that switch).
+
+**BUILD** makes one MPC track per Digitakt track:
+
+1. Set up one DT Track track the way you want the others: insert effects are not copied, the plugin's settings
+   (Volume, Extra, GLOBAL, the knobs) are.
+2. On its MAIN page tap **BUILD**. The pads turn teal: the tracks no DT Track plays yet are picked. Tap pads to
+   change the picks. The status line shows how many.
+3. Tap **CREATE**. For each pick the MPC adds a plugin track with DT Track, named `DT 1`, `DT Delay`, ...,
+   coloured (tracks 1–8 orange, 9–16 yellow, Main red, the returns and Input teal), playing that source only.
+   The status line counts them; the MPC shows "Built N tracks", or why it stopped.
+
+A new track is silent until its source is set, about 0.75 s after it is made. Tap BUILD again to leave build
+mode without making anything. Undo takes about three steps per track made. Without the script the status line
+says "BUILD needs the DT Track script".
+
+**POOL** (RECORD section): every take, once its files are saved, also goes into the project's sample pool
+(`DT 22-31-24 T01 Kick`, ...). The files stay on the drive as before.
+
+DT Track also shows "Connected: Digitakt" and "USB connection lost" on the MPC's screen through the script.
+
+**DT Track Diag** (MENU, the launcher page; needs **Launchers** on): one tap writes a report for bug reports to
+`DT Track Diagnostics/<date time>.txt` on the external drive (internal if none): MPC version, USB devices,
+DT Track's status, plugins, scripts and filtered logs. Passwords from the MPC's settings are never written.
 
 ## What works and what does not
 

@@ -4,7 +4,8 @@ plugins/DTTrack/skins/, which build.py copies as is.
 
 The skin is written directly (no gen_ui): eight tabs, each a 1280 x 628 background with the title baked in
 (tools/dt_art.py), the bottom row of four knob slots (the Q-Link bank), and on MAIN the 21 source pads plus
-READ, GLOBAL, the RECORD section (REC, ALL, the drive switch, the REC line) and the status lines. What the Live III does and does not do, measured on 2026-11-25
+READ, GLOBAL, the RECORD section (REC, ALL, the drive switch, POOL, the REC line), BUILD and the status lines. BUILD turns
+build mode on (mpc_link.h): the pads become the picks (in teal) and READ's place shows CREATE. What the Live III does and does not do, measured on 2026-11-25
 (docs/feasibility.md step 11): images are drawn at their native size; Labels of type "Text" are not drawn
 (every fixed text is baked into the pictures); a Label over a Button swallows the touch (pads are plain
 Buttons with their caption in the picture); a RotatingImage knob over a ring film strip bound to the same
@@ -160,7 +161,8 @@ def main():
     index = {n: i for i, n in enumerate(names)}
     if len(index) != len(names):
         sys.exit("parameter names are not unique")
-    needed = [n for page in KNOBS.values() for n in page] + ["Status", "Sample", "Read", "Model", "Src Main", "Src Input", "MIDI", "Global", "Rec", "Rec All", "Rec Int", "Rec Line", "Audio Only"]
+    needed = [n for page in KNOBS.values() for n in page] + ["Status", "Sample", "Read", "Model", "Src Main", "Src Input", "MIDI", "Global", "Rec", "Rec All", "Rec Int", "Rec Line", "Audio Only",
+                                                            "Build", "Create", "Pick Main", "Pick Input", "Rec Pool"]
     missing = [n for n in needed if n not in index]
     if missing:
         sys.exit("no parameter named %s in params.json" % missing)
@@ -175,6 +177,9 @@ def main():
     with_midi = ["IndexedEnabling/0/2/Parameter %d" % index["Audio Only"]]
     audio_only = ["IndexedEnabling/1/2/Parameter %d" % index["Audio Only"]]
     MAIN_AUDIO = {"Volume", "Extra"}   # MAIN's knobs that work without MIDI
+    # Build (1 in build mode): the source pads and READ show at 0, the picks and CREATE at 1.
+    normal = ["IndexedEnabling/0/2/Parameter %d" % index["Build"]]
+    building = ["IndexedEnabling/1/2/Parameter %d" % index["Build"]]
 
     out = tempfile.mkdtemp(prefix="dttrack-skin-")
     specs = dt_art.text_specs() + ([dt_art.caption_spec("INVERT")] if into_build else [])
@@ -217,29 +222,39 @@ def main():
         if name == "MAIN":
             comps += [value_label("Status", index["Status"], "340 14 820 40", 26.0, "ffffffff"),
                       value_label("Sample", index["Sample"], "340 56 820 34", 22.0, "ff9a9a9c")]
-            first = index["Src Main"]
-            for r in range(2):
-                for c in range(8):
-                    t = r * 8 + c + 1
-                    on, off = captioned("pad_%d" % t, PAD_W, PAD_H, str(t), accent)
-                    comps.append(button("Pad %d" % t, first + t, on, off, "%d %d %d %d" %
-                                        (PAD_X + c * (PAD_W + GAP), PAD_Y + r * (PAD_H + GAP), PAD_W, PAD_H),
-                                        dt2_only if t > 8 else None))
-            for i, (caption, s) in enumerate(BUSES):
-                on, off = captioned("bus_" + caption.lower(), BUS_W, PAD_H, caption, accent)
-                comps.append(button("Bus " + caption, first + s, on, off, "%d %d %d %d" %
-                                    (PAD_X + i * (BUS_W + GAP), BUS_Y, BUS_W, PAD_H), dt2_only))
-                if s in (0, 20):
-                    # A first Digitakt has no pads 9-16 and no returns: MAIN and INPUT move up into
-                    # pads 9-16's row, side by side (a second button on the same parameter each).
-                    comps.append(button("Bus %s DT1" % caption, first + s, on, off, "%d %d %d %d" %
-                                        (PAD_X + (1 if s else 0) * (BUS_W + GAP), PAD_Y + PAD_H + GAP, BUS_W, PAD_H),
-                                        dt1_only))
+            # The pads twice: the source set (normal) and BUILD's picks (build mode, teal), same places.
+            for first, prefix, accent_now, mode in ((index["Src Main"], "", accent, normal),
+                                                    (index["Pick Main"], "pick_", dt_art.TEAL_LIGHT, building)):
+                label = "Pick " if prefix else ""
+                for r in range(2):
+                    for c in range(8):
+                        t = r * 8 + c + 1
+                        on, off = captioned("%spad_%d" % (prefix, t), PAD_W, PAD_H, str(t), accent_now)
+                        comps.append(button("%sPad %d" % (label, t), first + t, on, off, "%d %d %d %d" %
+                                            (PAD_X + c * (PAD_W + GAP), PAD_Y + r * (PAD_H + GAP), PAD_W, PAD_H),
+                                            (dt2_only if t > 8 else []) + mode))
+                for i, (caption, s) in enumerate(BUSES):
+                    on, off = captioned("%sbus_%s" % (prefix, caption.lower()), BUS_W, PAD_H, caption, accent_now)
+                    comps.append(button("%sBus %s" % (label, caption), first + s, on, off, "%d %d %d %d" %
+                                        (PAD_X + i * (BUS_W + GAP), BUS_Y, BUS_W, PAD_H), dt2_only + mode))
+                    if s in (0, 20):
+                        # A first Digitakt has no pads 9-16 and no returns: MAIN and INPUT move up into
+                        # pads 9-16's row, side by side (a second button on the same parameter each).
+                        comps.append(button("%sBus %s DT1" % (label, caption), first + s, on, off, "%d %d %d %d" %
+                                            (PAD_X + (1 if s else 0) * (BUS_W + GAP), PAD_Y + PAD_H + GAP, BUS_W, PAD_H),
+                                            dt1_only + mode))
             for i, (caption, pname) in enumerate((("READ", "Read"), ("GLOBAL", "Global"))):
                 on, off = captioned("sw_" + caption.lower(), SWITCH_W, PAD_H, caption, SWITCH_GREY)
                 comps.append(button("Switch " + caption, index[pname], on, off, "%d %d %d %d" %
                                     (SWITCH_X, PAD_Y + i * (PAD_H + GAP), SWITCH_W, PAD_H),
-                                    with_midi if pname == "Read" else None))
+                                    with_midi + normal if pname == "Read" else None))
+            # BUILD (under GLOBAL) and, in build mode, CREATE in READ's place (every tap makes the picks).
+            on, off = captioned("sw_create", SWITCH_W, PAD_H, "CREATE", dt_art.YELLOW)
+            comps.append(button("Switch CREATE", index["Create"], on, off, "%d %d %d %d" % (SWITCH_X, PAD_Y, SWITCH_W, PAD_H),
+                                building))
+            if not into_build:
+                on, off = captioned("sw_build", SWITCH_W, PAD_H, "BUILD", dt_art.TEAL_LIGHT)
+                comps.append(button("Switch BUILD", index["Build"], on, off, "%d %d %d %d" % (SWITCH_X, BUS_Y, SWITCH_W, PAD_H)))
             # RECORD section (recorder.h), framed in the background: REC, ALL, the drive switch (its caption
             # says which drive: DRIVE EXT off, DRIVE INT on), then the REC line. In the null-test build INVERT
             # takes REC's old place in the switch column.
@@ -255,7 +270,10 @@ def main():
             png("sw_drive_ext.png", dt_art.pad(DRIVE_W, PAD_H, False, SWITCH_GREY, masks[dt_art.caption_spec("DRIVE EXT")]))
             comps.append(button("Switch DRIVE", index["Rec Int"], "sw_drive_int.png", "sw_drive_ext.png",
                                 "%d %d %d %d" % (drive_x, by, DRIVE_W, PAD_H)))
-            line_x = drive_x + DRIVE_W + 20
+            pool_x = drive_x + DRIVE_W + GAP
+            on, off = captioned("sw_pool", SWITCH_W, PAD_H, "POOL", dt_art.RED)
+            comps.append(button("Switch POOL", index["Rec Pool"], on, off, "%d %d %d %d" % (pool_x, by, SWITCH_W, PAD_H)))
+            line_x = pool_x + SWITCH_W + 20
             comps.append(value_label("Rec Line", index["Rec Line"], "%d %d %d 40" % (line_x, py + (ph - 40) // 2,
                                                                                    px + pw - 16 - line_x), 24.0, "ffffffff"))
             if into_build:
