@@ -572,7 +572,20 @@ Not measured: there is no Rytm here. A user asked for it and offered to test. Ve
   - Then 18 minutes without a new underrun or resync. The 20-minute recording has no gap but the unplugged 11 s, and the
     1.5 ms one 10 ms after the sound came back (the known start-up underrun, step 4).
   - CPU: engine thread 5.3 % and MIDI thread 2.4 % of one core; each instance under 1 %.
-  - Not covered: the plugin inside the MPC app (screen, DEVICE, saved projects), notes and knobs, recording.
+- **Checked inside the MPC app (2026-12-25), OS 3.11, one first Digitakt**, 1.5.0-beta.1 installed over 1.4.0-beta.1:
+  - MAIN shows "Connected: Digitakt 1" and no DEVICE button (one device: nothing to switch to).
+  - Track 1 heard; FLTR Freq turned on the MPC moves the Digitakt (57 CCs, no send errors), the Digitakt's knob moves FREQ on
+    the MPC, the MPC's pads play the track.
+  - BUILD made 7 tracks, each with its own source and MIDI channel. Eight instances: 1 resync and 2 underruns at the start of
+    the first one, none on the others, none added in the following minutes.
+  - ALL, 10.9 s: 8 files of equal length (523855 frames, 48 kHz, 24-bit), no gap shared by the tracks, names without a device
+    prefix (one device in the take).
+  - Cable pulled during a take: "Digitakt 1 not connected", "REC stopped: USB lost", 8 files of equal length (8.5 s) kept.
+  - A project with the eight instances saved and loaded again: every source and MIDI channel came back.
+  - A project of 2026-11-29 (older than 1.5, made with a Digitakt II, 19 instances) took the first Digitakt, the only device
+    connected. All 19 ran without new resyncs or underruns; a source the first Digitakt does not have reads "Chorus: not on
+    Digitakt 1". Saving such a project now would store the first Digitakt as its device; it was not saved.
+  - Not covered: two devices at once, DEVICE, a Digitakt II with this version, a project loaded without its device, a USB hub.
 
 **To check on the MPC before a release**, with a Digitakt II and a first Digitakt:
 

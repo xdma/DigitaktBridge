@@ -10,7 +10,7 @@
   during a take ends only its own files.
 - BUILD names tell similar devices apart ("DT2 3", "DT1 3"). Up to 64 instances (32 before).
 - Projects saved before 1.5 play the first device found, as before.
-- Tested on a computer only: two devices streaming at once have not been measured on an MPC.
+- Checked on an MPC Live III with one first Digitakt. Two devices streaming at once have not been measured on an MPC.
 
 ## 1.4.0-beta.1 (2026-12-25)
 
