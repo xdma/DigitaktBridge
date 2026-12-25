@@ -1,0 +1,97 @@
+// usb_scan.h - the Elektron devices in Overbridge mode on USB, read from /sys/bus/usb/devices.
+//
+// The bridge looks once a second, also while other units stream, so this only reads small files the
+// kernel keeps: no USB traffic, no libusb context. A folder per device ("3-1.2": bus 3, port 1, port 2
+// of the hub there); its interfaces ("3-1.2:1.0") have no idVendor. In another USB mode a device has
+// another product id, so it does not show up here.
+//
+// Not for the audio thread (reads files, allocates).
+#pragma once
+
+#include "units.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <dirent.h>
+#include <string>
+#include <vector>
+
+namespace dtb {
+
+struct UsbUnit
+{
+    Device device = kNoDevice;
+    int pid = 0;
+    int bus = 0, address = 0;
+    std::string serial, path;   // path: the port ("3-1.2")
+};
+
+// Product ids in Overbridge mode (Overwitch's devices.json; the *_desc.h files have the same).
+inline Device deviceForPid(int pid)
+{
+    switch (pid)
+    {
+        case 0x0b2b: return kDigitakt2;
+        case 0x0b2c: return kDigitakt1;
+        case 0x0b34: return kDigitone2;
+        case 0x0b48: return kRytm2;
+        default: return kNoDevice;
+    }
+}
+
+inline std::string readSysLine(const std::string& path)
+{
+    std::string s;
+    if (FILE* f = std::fopen(path.c_str(), "r"))
+    {
+        char buf[128];
+        if (std::fgets(buf, sizeof buf, f)) s = buf;
+        std::fclose(f);
+    }
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+    return s;
+}
+
+// By port path, so the order does not depend on the folder's.
+inline std::vector<UsbUnit> scanUsb(const std::string& root = "/sys/bus/usb/devices")
+{
+    std::vector<UsbUnit> units;
+    DIR* dir = opendir(root.c_str());
+    if (!dir) return units;
+    while (const dirent* e = readdir(dir))
+    {
+        const std::string name = e->d_name;
+        if (name.empty() || name[0] == '.' || name.find(':') != std::string::npos) continue;
+        const std::string d = root + "/" + name + "/";
+        if (readSysLine(d + "idVendor") != "1935") continue;
+        UsbUnit u;
+        u.pid = (int) std::strtol(readSysLine(d + "idProduct").c_str(), nullptr, 16);
+        u.device = deviceForPid(u.pid);
+        u.bus = std::atoi(readSysLine(d + "busnum").c_str());
+        u.address = std::atoi(readSysLine(d + "devnum").c_str());
+        if (u.device == kNoDevice || u.bus <= 0 || u.address <= 0) continue;   // (gone while we read)
+        u.serial = readSysLine(d + "serial");
+        u.path = name;
+        units.push_back(u);
+    }
+    closedir(dir);
+    std::sort(units.begin(), units.end(), [](const UsbUnit& a, const UsbUnit& b) { return a.path < b.path; });
+    return units;
+}
+
+// Each unit's identity (units.h): its serial, or its port when the serial is empty or another unit of the
+// same model has it too.
+inline std::vector<Ident> identify(const std::vector<UsbUnit>& units)
+{
+    std::vector<Ident> ids;
+    for (const UsbUnit& u : units)
+    {
+        int same = 0;
+        for (const UsbUnit& v : units) same += v.device == u.device && v.serial == u.serial;
+        ids.push_back(makeIdent(u.device, u.serial.empty() || same > 1 ? "port " + u.path : u.serial));
+    }
+    return ids;
+}
+
+} // namespace dtb

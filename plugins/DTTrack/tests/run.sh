@@ -5,7 +5,7 @@ python3 "$(cd "$(dirname "$0")" && pwd)/../../../tools/embed_companion.py" --che
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$here/../build/tests"
 mkdir -p "$out"
-for t in test_wav test_drives test_take_mix test_shared_switch test_recorder test_device test_sources test_volume_link test_status test_reader test_sysex test_midi test_notes test_cc test_mpc_link test_plugin; do
+for t in test_wav test_drives test_take_mix test_shared_switch test_recorder test_device test_units test_sources test_volume_link test_status test_reader test_sysex test_midi test_notes test_cc test_mpc_link test_plugin; do
   extra=""
   [ "$t" = test_midi ] && extra="$here/../src/midi.cpp $here/../src/alsa_dl.cpp"
   [ "$t" = test_recorder ] && extra="$here/../src/recorder.cpp"
