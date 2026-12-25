@@ -44,7 +44,8 @@ global state and hands our own pointer (`o2h_audio`) to the write callback, so `
 
 **Units (`units.h`, `usb_scan.h`; pure, `tests/test_units.cpp`).** The scan reads `/sys/bus/usb/devices` (model, bus,
 address, serial, port path) instead of asking libusb; its root is an argument, so the Mac tests use a fake tree. A unit's
-identity is its model and serial; an empty or repeated serial is replaced by the port path. `resolve()` maps instances
+identity is its model and serial; an empty, repeated or placeholder serial ("000000000001", a first Digitakt's) is
+replaced by the port path. `resolve()` maps instances
 to units: exact matches first, then the same model, else none.
 
 **Bridge (`bridge.*`, `reader.h`).** One `struct Unit` per device: ring, model, `Timeline`, state, error, `ow_context`. Eight

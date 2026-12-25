@@ -540,7 +540,7 @@ Not measured: there is no Rytm here. A user asked for it and offered to test. Ve
 
 ## Step 18: several devices at once, beta (2026-12-25)
 
-**Nothing here was measured on the MPC yet.** Version 1.5.0-beta.1. Design:
+**Two streams at once were not measured on the MPC yet**, one device was (below). Version 1.5.0-beta.1. Design:
 `docs/superpowers/specs/2026-12-25-dttrack-multi-device-design.md`.
 
 - **What limited DT Track to one device** was its own code (the first device found, one ring, one clock model, one MIDI
@@ -551,14 +551,28 @@ Not measured: there is no Rytm here. A user asked for it and offered to test. Ve
   refuses an endpoint that does not fit; DT Track then says "USB refused" and tries again every 10 s.
 - **CPU:** about 8 % of one core of eight per device, from the one-device measurements.
 - **Which MIDI port belongs to which device.** `/proc/asound/cardN/usbbus` holds "bus/address" of card N, and card N's ALSA
-  sequencer client is `16 + 4 * N`. Seen on the MPC for cards 0 and 1, not with an Elektron device plugged in.
-- **Telling two units of one model apart:** the USB serial number, or the port path when it is empty or repeated. Whether
-  Elektron's serial numbers are unique is not known.
+  sequencer client is `16 + 4 * N`. Seen on the MPC for cards 0 and 1, and with a first Digitakt:
+  card 2, `003/004`, client 24.
+- **Telling two units of one model apart:** the USB serial number, or the port path. The first Digitakt's serial is
+  `000000000001`, which looks like a placeholder that every unit has. So such a serial counts as none (`ownSerial()`,
+  `usb_scan.h`) and the port path is the identity, also while the unit is alone: otherwise the order of plugging in would
+  decide which of two is which in a saved project. The Digitakt II's serial is still to be read
+  (`cat /sys/bus/usb/devices/*/serial`).
 - **Clocks.** Each device has its own 48 kHz clock. The two Digitakts measured 48000.5 and 48001.5 Hz, each alone and
   over a few seconds (steps 3 and 12). That is 21 ppm, or about 1 ms in 50 s between their recordings: an estimate, as
   such short measurements scatter by more than that (48002.7 Hz over 3 s). Not measured together.
 - **Checked on the Mac:** unit tests (two rings with different clocks, MIDI kept apart, a device lost and back, old
   projects, a take over two devices), the skin tests, the host simulator.
+
+- **Checked on the MPC (2026-12-25), one first Digitakt**, this build in `dthost` next to the MPC app (not in it), two
+  instances (Track 1, Main), block 128:
+  - Found and streaming within 2 s; MIDI connected through the USB address; the 8 sample names read.
+  - Cable pulled while playing: noticed within 1 s, then silence. Plugged back in, audio and MIDI came back by themselves
+    about 1.5 s after the device was on USB again.
+  - Then 18 minutes without a new underrun or resync. The 20-minute recording has no gap but the unplugged 11 s, and the
+    1.5 ms one 10 ms after the sound came back (the known start-up underrun, step 4).
+  - CPU: engine thread 5.3 % and MIDI thread 2.4 % of one core; each instance under 1 %.
+  - Not covered: the plugin inside the MPC app (screen, DEVICE, saved projects), notes and knobs, recording.
 
 **To check on the MPC before a release**, with a Digitakt II and a first Digitakt:
 

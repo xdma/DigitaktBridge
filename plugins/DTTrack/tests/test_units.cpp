@@ -122,6 +122,15 @@ int main()
         CHECK(identify({a, b, c, r}) == two);
         CHECK(two[3] == identify({r})[0]);   // (the serial repeats on another model only: still its own)
     }
+    // A first Digitakt's serial is "000000000001" (seen on the MPC): a placeholder, the same on every unit for all we
+    // know. The port is the identity then, also while the unit is alone: which one came first must not matter later.
+    {
+        const UsbUnit a{kDigitakt1, 0x0b2c, 3, 4, "000000000001", "3-1.1"}, b{kDigitakt1, 0x0b2c, 3, 5, "000000000001", "3-1.2"};
+        const std::vector<Ident> both = identify({a, b});
+        CHECK(both[0] != both[1] && identify({a})[0] == both[0] && identify({b})[0] == both[1]);
+        CHECK(!ownSerial("") && !ownSerial("000000000000") && !ownSerial("000000000001") && !ownSerial("1"));
+        CHECK(ownSerial("000000000010") && ownSerial("000000000012") && ownSerial("DT0001") && ownSerial("10"));
+    }
 
     // --- who plays what ---
     const Ident dtA = makeIdent(kDigitakt2, "A"), dtB = makeIdent(kDigitakt2, "B"), dtC = makeIdent(kDigitakt2, "C");

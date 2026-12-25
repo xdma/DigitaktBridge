@@ -80,8 +80,16 @@ inline std::vector<UsbUnit> scanUsb(const std::string& root = "/sys/bus/usb/devi
     return units;
 }
 
-// Each unit's identity (units.h): its serial, or its port when the serial is empty or another unit of the
-// same model has it too.
+// Is this a serial number of the unit's own? Not when it is empty, or zeros with at most a 1 at the end: the first
+// Digitakt says "000000000001".
+inline bool ownSerial(const std::string& serial)
+{
+    const size_t digit = serial.find_first_not_of('0');
+    return digit != std::string::npos && serial.substr(digit) != "1";
+}
+
+// Each unit's identity (units.h): its serial, or its port when that is not its own or another unit of the same model
+// has it too.
 inline std::vector<Ident> identify(const std::vector<UsbUnit>& units)
 {
     std::vector<Ident> ids;
@@ -89,7 +97,7 @@ inline std::vector<Ident> identify(const std::vector<UsbUnit>& units)
     {
         int same = 0;
         for (const UsbUnit& v : units) same += v.device == u.device && v.serial == u.serial;
-        ids.push_back(makeIdent(u.device, u.serial.empty() || same > 1 ? "port " + u.path : u.serial));
+        ids.push_back(makeIdent(u.device, !ownSerial(u.serial) || same > 1 ? "port " + u.path : u.serial));
     }
     return ids;
 }

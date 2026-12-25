@@ -25,7 +25,8 @@ eight). Each instance plays one: put one instance on a track for the Digitakt's 
   no knob value is sent. The button shows only when there is something to switch to: two or more devices, or this
   instance's device missing while another is there.
 - The status line names the device and its place: "Connected: Digitakt II 1/2". Two units of one model get a letter:
-  "Connected: Digitakt II A 1/2".
+  "Connected: Digitakt II A 1/2". Keep each of the two in its own USB port: the first Digitakt reports a placeholder
+  instead of a serial number (other models may do the same), so the port is what tells them apart.
 - A new instance takes the first device and remembers it. The choice is saved with the project. A project saved
   before 1.5 takes the first device.
 - **Device missing:** the line reads "Rytm MKII not connected"; the instance is silent, sends no MIDI, and plays again

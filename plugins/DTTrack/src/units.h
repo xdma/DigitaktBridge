@@ -1,7 +1,7 @@
 // units.h - several devices at once: who they are and which DT Track plays which.
 //
 // A unit is one Elektron device on USB. The bridge keeps each in one of kMaxUnits places for as long as
-// it is plugged in (bridge.h). Its identity is its model and its USB serial number (the port it is plugged
+// it is plugged in (bridge.h). Its identity is its model and its USB serial number (or the port it is plugged
 // into when the serial is empty or not its own), so a project finds the same unit again on another port,
 // and two units of one model stay apart.
 //
