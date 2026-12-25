@@ -55,6 +55,9 @@ Chat in Russian. Code, comments, commits and docs in English.
   numbers (`plugins/DTTrack/src/device.h`, `docs/feasibility.md` step 12). Digitone II: audio-only beta (1.2.0-beta.1),
   merged into `main`, untested on a Digitone II (no unit here; `docs/feasibility.md` step 15). Analog Rytm MKII: beta
   with notes and knobs (1.4.0-beta.1), no unit here (`docs/feasibility.md` step 17).
+- Several devices at once (1.5.0-beta.1, `docs/feasibility.md` step 18): one "unit" (place 0-7, `units.h`) per device, each
+  with its own ring, clock model, timeline and MIDI connection. Two streams at once were **not yet measured on the MPC**:
+  run the check in step 18 before any release.
 - **Never lower the Overbridge blocks per transfer below 24** (`bridge.h`). With 8 or 6 the Digitakt's USB audio
   crashed (host→device timeouts, then silence) and only a power cycle of the Digitakt recovered it.
 

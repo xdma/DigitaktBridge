@@ -1,9 +1,11 @@
 // dtrec: feasibility probe. Records every Overbridge output channel of a
-// Digitakt II for N seconds, using Overwitch's engine, and writes one
+// Digitakt II (or a first Digitakt) for N seconds, using Overwitch's engine, and writes one
 // multichannel float WAV at 48 kHz. Also reports the stream rate measured
 // against the wall clock, the size of each delivery, and the process CPU use.
 //
-// Usage: dtrec [seconds] [out.wav]
+// Usage: dtrec [seconds] [out.wav] [number]
+// It lists the devices it finds; number picks one of them (default 1). Two
+// copies with numbers 1 and 2 measure two streams at once.
 //
 // Runs as a stand-alone program next to the MPC app; it is not a plugin.
 // Licence: GPL-3.0-or-later (links Overwitch code).
@@ -173,14 +175,17 @@ main (int argc, char **argv)
 {
   setvbuf (stdout, NULL, _IONBF, 0);
   const char *out = "dtrec.wav";
+  int want = 1;
   if (argc > 1)
     seconds = atoi (argv[1]);
   if (argc > 2)
     out = argv[2];
+  if (argc > 3)
+    want = atoi (argv[3]);
   if (getenv ("DTREC_DEBUG"))
     debug_level = atoi (getenv ("DTREC_DEBUG"));
 
-  // Find a Digitakt II or a Digitakt (1) by VID/PID.
+  // Find the wanted one of the Digitakts II and Digitakts (1) by VID/PID.
   struct ow_device dev;
   memset (&dev, 0, sizeof dev);
   dev.desc = DT2_DESC;
@@ -192,30 +197,42 @@ main (int argc, char **argv)
     }
   libusb_device **list;
   ssize_t n = libusb_get_device_list (lc, &list);
-  int found = 0;
+  int found = 0, seen = 0;
   for (ssize_t i = 0; i < n; i++)
     {
       struct libusb_device_descriptor dd;
       libusb_get_device_descriptor (list[i], &dd);
       if (dd.idVendor == 0x1935 && (dd.idProduct == DT2_DESC.pid || dd.idProduct == DT1_DESC.pid))
 	{
+	  int bus = libusb_get_bus_number (list[i]);
+	  int address = libusb_get_device_address (list[i]);
+	  seen++;
+	  printf ("%d: %s at bus %03d address %03d\n", seen,
+		  dd.idProduct == DT1_DESC.pid ? DT1_DESC.name : DT2_DESC.name, bus, address);
+	  if (seen != want)
+	    continue;
 	  dev.desc = dd.idProduct == DT1_DESC.pid ? DT1_DESC : DT2_DESC;
 	  dev.vid = dd.idVendor;
 	  dev.pid = dd.idProduct;
-	  dev.bus = libusb_get_bus_number (list[i]);
-	  dev.address = libusb_get_device_address (list[i]);
+	  dev.bus = bus;
+	  dev.address = address;
 	  found = 1;
 	}
     }
   libusb_free_device_list (list, 1);
   libusb_exit (lc);
+  if (!found && seen)
+    {
+      fprintf (stderr, "There is no device number %d\n", want);
+      return 1;
+    }
   if (!found)
     {
       fprintf (stderr, "No Digitakt II (1935:%04x) or Digitakt (1935:%04x). Is USB CONFIG = Overbridge?\n",
 	       DT2_DESC.pid, DT1_DESC.pid);
       return 1;
     }
-  printf ("found %s at bus %03d address %03d\n", dev.desc.name, dev.bus, dev.address);
+  printf ("recording %s at bus %03d address %03d\n", dev.desc.name, dev.bus, dev.address);
 
   // The engine takes ownership of the device and frees it in ow_engine_destroy.
   struct ow_device *heapdev = malloc (sizeof dev);

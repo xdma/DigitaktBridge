@@ -537,3 +537,34 @@ Not measured: there is no Rytm here. A user asked for it and offered to test. Ve
   - The normal build after it: the Digitakt 1 screen and sample names as before; BUILD of 7, then of 4 more.
 - **Not checked:** a real Rytm: its audio stream on the MPC, MIDI port name, CC numbers, notes and levels. A Digitakt II
   with this build. Notes through MIDI = Track N, recording and POOL as a Rytm (unit tests only).
+
+## Step 18: several devices at once, beta (2026-12-25)
+
+**Nothing here was measured on the MPC yet.** Version 1.5.0-beta.1. Design:
+`docs/superpowers/specs/2026-12-25-dttrack-multi-device-design.md`.
+
+- **What limited DT Track to one device** was its own code (the first device found, one ring, one clock model, one MIDI
+  connection), not Overwitch's engine: that keeps no global state, and hands our pointer back in its callbacks.
+- **USB budget (arithmetic).** A Digitakt II's IN endpoint is 1012 bytes and its OUT endpoint 256 bytes in every 125 us
+  microframe. USB 2.0 allows 80 % of a microframe for periodic transfers. With the bus overhead that is about 30 %
+  of the limit per device, so about three on one bus. Every port behind the MPC's internal hub shares one bus. The kernel
+  refuses an endpoint that does not fit; DT Track then says "USB refused" and tries again every 10 s.
+- **CPU:** about 8 % of one core of eight per device, from the one-device measurements.
+- **Which MIDI port belongs to which device.** `/proc/asound/cardN/usbbus` holds "bus/address" of card N, and card N's ALSA
+  sequencer client is `16 + 4 * N`. Seen on the MPC for cards 0 and 1, not with an Elektron device plugged in.
+- **Telling two units of one model apart:** the USB serial number, or the port path when it is empty or repeated. Whether
+  Elektron's serial numbers are unique is not known.
+- **Clocks.** Each device has its own 48 kHz clock. By the rates measured for the two Digitakts (steps 3 and 12) their
+  recordings drift apart by about 1 ms in 50 s.
+- **Checked on the Mac:** unit tests (two rings with different clocks, MIDI kept apart, a device lost and back, old
+  projects, a take over two devices), the skin tests, the host simulator.
+
+**To check on the MPC before a release**, with a Digitakt II and a first Digitakt:
+
+1. Without the plugin loaded: `dtrec 60 a.wav 1` and `dtrec 60 b.wav 2` at the same time (`dtrec` lists the devices and takes the
+   number as its third argument). Rates, gaps, USB errors, CPU. If two streams do not run, there is no release.
+2. One device at a time: as 1.4.0, on each Digitakt.
+3. Two devices: audio, notes, knobs both ways, DEVICE, BUILD, recording; 30 minutes without new underruns or resyncs in
+   `/tmp/dttrack-status.txt`.
+4. One cable pulled: the other plays without clicks, the first comes back. A project saved, then loaded without one.
+5. The same through a USB hub.

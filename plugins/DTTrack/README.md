@@ -12,6 +12,33 @@ Prototype.
 2. MPC (MPC OS 3.10.1+): Preferences → Enhancements (Beta) → Enable Enhancements and External Plugin Support.
 3. Put DT Track on a plugin track (External Plugins). On MAIN tap the sources it plays. Add MPC effects after it.
 4. One instance per Digitakt track you want. They share one USB connection.
+5. More than one device: see [Several devices](#several-devices).
+
+### Several devices
+
+Beta (1.5): tested on a computer, not yet measured on an MPC with two devices streaming.
+
+Connect as many supported devices as you like, each with USB CONFIG = Overbridge. DT Track opens all of them (up to
+eight). Each instance plays one: put one instance on a track for the Digitakt's kick, another for the Rytm's snare.
+
+- **DEVICE** (top right on MAIN) takes the next connected device. The sound fades out, held notes are released, and
+  no knob value is sent. The button shows only when there is something to switch to: two or more devices, or this
+  instance's device missing while another is there.
+- The status line names the device and its place: "Connected: Digitakt II 1/2". Two units of one model get a letter:
+  "Connected: Digitakt II A 1/2".
+- A new instance takes the first device and remembers it. The choice is saved with the project. A project saved
+  before 1.5 takes the first device.
+- **Device missing:** the line reads "Rytm MKII not connected"; the instance is silent, sends no MIDI, and plays again
+  when the device comes back. It never moves to another device by itself. Another unit of the same model (a
+  replacement, someone else's project) is accepted, unless an instance that was saved with exactly that unit plays it.
+- **"USB refused":** the MPC gave this device no USB stream while others play. The others go on; DT Track tries again
+  every 10 s. By the numbers in its USB descriptors a Digitakt II needs about 30 % of what one USB 2.0 bus allows for
+  such streams, so about three should fit. That is arithmetic, not a measurement.
+- All devices play with the same latency. Volume (GLOBAL), Extra, ALL, DRIVE and POOL are shared by all instances, on
+  whatever device. READ reads the sample names of this instance's device only.
+- CPU: about 8 % of one core per device.
+- Not tried by the author: a Rytm together with a Digitone II, and two units of the same model. Please report how it
+  goes, with a DT Track Diag report.
 
 ### Digitakt settings for MIDI
 
@@ -45,7 +72,6 @@ What a first Digitakt changes:
   Send, Overdrive routing) send nothing: the Digitakt keeps the destination it had.
 - LFO Speed and Depth go out at 128 steps (the first Digitakt sends no fine CC for them, so DT Track sends it the
   coarse value only).
-- One Digitakt at a time: with both plugged in, the audio and the MIDI may each pick a different one.
 
 ### Analog Rytm MKII (beta)
 
@@ -110,6 +136,7 @@ Q-Links turn the four knobs at the bottom of the page.
 | Control | What it does |
 | --- | --- |
 | Pads 1–16, MAIN, DELAY, REVERB, CHORUS, INPUT | The sources: any set of the Digitakt's Overbridge pairs, summed. Tap to turn one on or off (touch only: not on Q-Links, not automated). MAIN holds every track already, so it is exclusive: MAIN on turns the others off, any other on turns MAIN off |
+| DEVICE | (top right, only with something to switch to) Plays the next connected device in this instance. See [Several devices](#several-devices) |
 | READ | Reads the sample names from the Digitakt again (press it after changing a sample or kit there) |
 | GLOBAL | On (default): this instance's Volume is shared with every other DT Track whose GLOBAL is on. Turn Volume on any of them and the others follow; switching GLOBAL on takes the group's value. Off: its own Volume. A loaded project keeps its saved Volume. Automating Volume on a linked instance moves them all |
 | REC | (RECORD section, at the bottom) Record this instance: from the MPC's Play to its Stop, what it plays (its pads summed, at its Volume) goes to its own WAV file. See [Recording](#recording) |
@@ -117,7 +144,7 @@ Q-Links turn the four knobs at the bottom of the page.
 | DRIVE EXT / DRIVE INT | DRIVE EXT (default): takes go to the external drive with the most free space (internal if none). DRIVE INT: to the internal drive. Linked like ALL |
 | POOL | (RECORD section, MPC 3.11) Each finished take also goes into the project's sample pool, named `DT <time> <file>`. Linked like ALL. Needs the DT Track script (see [BUILD and POOL](#build-and-pool-mpc-311)) |
 | BUILD | Build mode: the pads turn teal and pick Digitakt tracks to make MPC tracks for; READ's place shows CREATE. Tap BUILD again to leave. See [BUILD and POOL](#build-and-pool-mpc-311) |
-| REC line | Where the next take goes (`REC -> B6BF-BDE0 898 GB free`), the running take (`REC 1:23 x5`), then its result (`Saved 5 files`, `REC: disk full`, `REC: gap in take`, `REC stopped: USB lost`, `REC: no drive`) |
+| REC line | Where the next take goes (`REC -> B6BF-BDE0 898 GB free`), the running take (`REC 1:23 x5`), then its result (`Saved 5 files`, `REC: disk full`, `REC: gap in take`, `REC stopped: USB lost`, `Saved 5 files, USB lost` when only one of several devices went, `REC: no drive`) |
 | Volume | Output gain, dB (the sum is not scaled: Volume sets the level). Tracks, FX returns and Input get +9 dB on top, so 0 dB is about as loud as the Digitakt's Main (which leaves the Digitakt after its master section and gets none) |
 | Extra | Safety latency on top of the automatic minimum, ms (default 4). Raise it if you hear clicks. All instances use the largest Extra any of them has |
 | Transpose | Semitones added to notes from the MPC track. Note 60 plays the sample at its own pitch |
@@ -175,6 +202,11 @@ same position:
   bar where Play started, a take sounds as it did live.
 - One file per instance: an instance with several pads on writes them summed in one file. MPC effects are not
   in the files.
+- **Several devices** record into one take and one folder. The names then begin with the device: `DT2 T01 Kick.wav`,
+  `DT1 T03.wav`, `AR T03 RS_CP.wav`, `DN T05.wav` (two of one model: `DT2A`, `DT2B`). All files start together, but each device
+  has its own clock and its files count its own samples, so two devices' files drift apart slowly: about 1 ms in
+  50 s between the author's two Digitakts. For long takes cut both at the same bar, or record in parts. A device that
+  is unplugged during the take ends only its own files.
 - Arming during a take counts from the next one. Changing pads or Volume during a take is recorded.
 - Nothing armed: no work is done and nothing changes in the sound. Recording adds no latency.
 - DRIVE EXT picks the external drive (USB SSD, SD card) with the most free space and falls back to the
@@ -197,7 +229,8 @@ it off and on once after the first DT Track load (the MPC reads scripts only on 
 2. On its MAIN page tap **BUILD**. The pads turn teal: the tracks no DT Track plays yet are picked. Tap pads to
    change the picks. The status line shows how many.
 3. Tap **CREATE**. For each pick the MPC adds a plugin track with DT Track, named `DT 1`, `DT Delay`, ...,
-   coloured (tracks 1–8 orange, 9–16 yellow, Main red, the returns and Input teal), playing that source only.
+   coloured (tracks 1–8 orange, 9–16 yellow, Main red, the returns and Input teal), playing that source only, on the same device.
+   With two similar devices connected the names say which: `DT2 1` and `DT1 1`, or `DT2A 1` and `DT2B 1`.
    The status line counts them; the MPC shows "Built N tracks", or why it stopped.
 
 A new track is silent until its source is set, about 0.75 s after it is made. Tap BUILD again to leave build
@@ -207,7 +240,8 @@ says "BUILD needs the DT Track script".
 **POOL** (RECORD section): every take, once its files are saved, also goes into the project's sample pool
 (`DT 22-31-24 T01 Kick`, ...). The files stay on the drive as before.
 
-DT Track also shows "Connected: Digitakt" and "USB connection lost" on the MPC's screen through the script.
+DT Track also shows "Connected: Digitakt" and "USB connection lost" on the MPC's screen through the script (with
+several devices, for each by name).
 
 **DT Track Diag** (MENU, the launcher page; needs **Launchers** on): one tap writes a report for bug reports to
 `DT Track Diagnostics/<date time>.txt` on the external drive (internal if none): MPC version, USB devices,
@@ -219,15 +253,17 @@ DT Track's status, plugins, scripts and filtered logs. Passwords from the MPC's 
   reconnect when the Digitakt reappears, 5 ms fades on start, resync and when a source is turned on or off.
 - Latency: about 9.5 ms to the plugin at block size 128 (more at bigger MPC block sizes), plus the MPC's output.
   A pad played on the MPC is heard with that delay plus the USB MIDI trip (a few ms).
-- CPU: about 8 % of one core for the USB thread, whatever the number of instances; each instance is negligible.
+- CPU: about 8 % of one core for each device's USB thread, whatever the number of instances; each instance is negligible.
   An instance summing 19 sources costs about three single-source instances (Mac benchmark of the reader).
 - Instances share one read timeline so they stay sample-aligned. Checked on the Mac only. Known weak spot: an
   instance added while it runs earlier in the host cycle than the ones already playing may stay one block
   (about 3 ms) behind; re-adding it fixes it. Only matters when summing correlated sources (Main plus a track).
+- Several devices at once: beta, tested on a computer only (see [Several devices](#several-devices)).
 - Not done: sending audio to the Digitakt; MIDI to a Digitone II; Overbridge devices other than the Digitakt II,
   the first Digitakt, the Analog Rytm MKII and the Digitone II (Tonverk needs Overwitch's new Overbridge 3 engine).
 
-On the MPC, `/tmp/dttrack-status.txt` (audio) and `/tmp/dttrack-midi.txt` (MIDI, sample names) show what is going on.
+On the MPC, `/tmp/dttrack-status.txt` (audio) and `/tmp/dttrack-midi.txt` (MIDI, sample names) show what is going on, with a
+block for each device.
 
 Details and measurements: `../../docs/feasibility.md`.
 

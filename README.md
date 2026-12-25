@@ -14,8 +14,15 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
   track's audio.
 - Coming next: the **Syntakt**, the **Digitone** and the **Analog Heat** (the Overbridge devices the author has
   to test with).
-- Several instances share one USB connection. The USB thread takes about 8 % of one CPU core, and each extra
+- **Several devices at once** (1.5 beta): each DT Track instance plays one device, chosen with DEVICE on its MAIN
+  page. Two units of the same model work too.
+- All instances on a device share its one USB connection. Each device takes about 8 % of one CPU core, and each extra
   instance costs very little.
+
+> **Beta: several devices at once.** DT Track 1.5.0-beta.1 plays every supported device on the MPC's USB together,
+> for example a Digitakt II with an Analog Rytm MKII. It has passed the tests on a computer, but two devices streaming at once
+> are **not yet measured on an MPC**, so how many fit on its USB is not known. Details:
+> [plugin manual](plugins/DTTrack/README.md#several-devices).
 
 > **Beta: Analog Rytm MKII.** [DT Track 1.4.0-beta.1](https://github.com/xdma/DigitaktBridge/releases/tag/v1.4.0-beta.1)
 > plays an **Analog Rytm MKII**'s Overbridge outputs (BD, SD, RS/CP, BT, LT, MT/HT, CH/OH, CY/CB, Main, Input), triggers its
@@ -80,7 +87,7 @@ network as your computer, the SDK's `mpc_remote.py` (in this repository's `deps/
 the plugin for you, from the downloaded zip or from your own build:
 
 ```bash
-python3 deps/mpc-plugin-sdk/tools/mpc_remote.py <mpc-ip> add dt-track-1.4.0-beta.1-mpc.zip --drive 1
+python3 deps/mpc-plugin-sdk/tools/mpc_remote.py <mpc-ip> add dt-track-1.5.0-beta.1-mpc.zip --drive 1
 ```
 
 ```bash
@@ -138,6 +145,9 @@ To uninstall, delete the `Shostak - VST - DT Track` folder from `VST2 Plugins`.
    track for each, named and coloured, with this DT Track's settings and its own source. See
    [BUILD](plugins/DTTrack/README.md#build-and-pool-mpc-311).
 
+With several devices connected, tap **DEVICE** at the top of MAIN to choose which one this instance plays. See
+[Several devices](plugins/DTTrack/README.md#several-devices).
+
 Every page and control is described in the **[plugin manual](plugins/DTTrack/README.md)**.
 
 ## Limits
@@ -148,7 +158,9 @@ Every page and control is described in the **[plugin manual](plugins/DTTrack/REA
 - No audio from the MPC to the Digitakt.
 - Digitakt II and the first Digitakt support audio and MIDI. Digitone II support is audio only and
   untested on that device. Analog Rytm MKII support (audio, notes, most knobs) is untested on that device too.
-- One Digitakt at a time.
+- Several devices at once is a beta: not yet measured on an MPC. An instance plays one device, not a mix of two.
+- Each device has its own clock, so recordings of two devices drift apart slowly (about 1 ms in 50 s between the
+  author's two Digitakts).
 - Recordings hold the plugin's output before MPC effects. POOL loads them into the sample pool, not onto tracks.
 - BUILD and POOL need MPC 3.11 and its Unverified Controller Scripts switch. Undoing a BUILD takes about three
   Undo steps per track made.
@@ -178,7 +190,8 @@ SDK's build does not, and which would stop the MPC from loading the plugin. Mac 
 The MPC runs Linux, and the Digitakt's Overbridge USB interfaces are free there, so the plugin opens the Digitakt
 itself through the MPC's libusb. The Overbridge engine comes from [Overwitch](https://github.com/dagargo/overwitch);
 the Digitakt streams at 48 kHz, the MPC runs at 44.1 kHz, so DT Track converts the rate and tracks the clock
-drift between the two boxes. MIDI goes straight to the Digitakt's USB MIDI port, bypassing the MPC.
+drift between the two boxes, separately for each device. MIDI goes straight to the device's USB MIDI port, bypassing
+the MPC.
 
 Everything measured on the hardware along the way is in [docs/feasibility.md](docs/feasibility.md).
 

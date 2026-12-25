@@ -622,7 +622,7 @@ private:
         info.name         = "DT Track";
         info.vendor       = "Shostak";
         info.uniqueId     = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);
-        info.version      = 1400;
+        info.version      = 1500;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;

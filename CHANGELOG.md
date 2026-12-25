@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.0-beta.1 (unreleased)
+
+- **Several devices at once.** DT Track opens every supported device on USB. Each instance plays one of them: DEVICE
+  on MAIN takes the next one. The project remembers the device; while it is missing the instance is silent and waits.
+- Two units of the same model work side by side ("Digitakt II A", "Digitakt II B").
+- Notes, knobs and sample names go to the instance's own device, found by its USB address.
+- One take records all devices. File names then begin with the device ("DT2 T01 Kick", "AR T03 RS_CP"). A device lost
+  during a take ends only its own files.
+- BUILD names tell similar devices apart ("DT2 3", "DT1 3"). Up to 64 instances (32 before).
+- Projects saved before 1.5 play the first device found, as before.
+- Tested on a computer only: two devices streaming at once have not been measured on an MPC.
+
 ## 1.4.0-beta.1 (2026-12-25)
 
 - Added experimental Analog Rytm MKII support: audio of its 8 outputs, Main and Input, notes from the MPC, 18 knobs,

@@ -19,7 +19,7 @@
 #endif
 
 #ifndef DTTRACK_VERSION
-#define DTTRACK_VERSION "1.4.0-beta.1"
+#define DTTRACK_VERSION "1.5.0-beta.1"
 #endif
 
 namespace dtb::mpclink {
