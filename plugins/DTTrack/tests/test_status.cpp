@@ -73,6 +73,25 @@ int main()
                   sampleLine(5, bit(1), -1, nullptr, kDigitone2) == "No MIDI: audio only",
               "audio_only: the sample line says no MIDI, whatever MIDI is set to");
     }
+    {
+        using dtb::kRytm2;
+        Status r = compute(kStreaming, true, 2, bit(3), 0, kRytm2);
+        check(r.msg == kConnectedRytm && text(r, kRytm2) == "Connected: Rytm MKII (beta)", "rytm: connected names it");
+        r = compute(kStreaming, true, -1, bit(1) | bit(17), 0, kRytm2);
+        check(text(r, kRytm2) == "Delay: not on Rytm MKII", "rytm: no returns");
+        r = compute(kStreaming, true, 2, bit(3), bit(3), kRytm2);
+        check(text(r, kRytm2) == "RS/CP also on another DT", "rytm: warnings use its output names");
+        check(sampleLine(0, bit(1), 0, nullptr, kRytm2) == "MIDI: BD", "rytm: the line names the track MIDI plays");
+        check(sampleLine(0, bit(3), 2, nullptr, kRytm2) == "MIDI: RS (CP: MIDI Track 4)", "rytm: Auto on a shared output says how to reach the other");
+        check(sampleLine(5, bit(3), 3, nullptr, kRytm2) == "MIDI: CP", "rytm: MIDI Track 4 is CP");
+        check(sampleLine(14, bit(3), -1, nullptr, kRytm2) == "T13: unsupported on Rytm MKII", "rytm: no track 13");
+        bool ok = true;
+        for (int m = 0; m < kNumMsg; ++m)
+            for (int p = 0; p < 21; ++p) ok &= fits(text(Status{(Msg) m, p}, kRytm2));
+        for (int c = 0; c < 18; ++c)
+            for (int t = -1; t < 12; ++t) ok &= fits(sampleLine(c, bit(1), t, nullptr, kRytm2));
+        check(ok, "rytm: every text fits 31 bytes");
+    }
     check(compute(1, true, 0, bit(1), bit(1)).msg == kSearching, "not_streaming: no warnings while searching");
     bool round = true;
     for (int m = 0; m < kNumMsg; ++m)

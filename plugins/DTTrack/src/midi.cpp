@@ -15,8 +15,16 @@ namespace dtb::midi {
 
 namespace {
 
-constexpr char kTarget[] = "Digitakt";   // matched inside the ALSA client name: "Elektron Digitakt" (DT1),
-                                        // "Elektron Digitakt II"
+// Matched inside the ALSA client name: "Elektron Digitakt" (DT1), "Elektron Digitakt II". The Rytm's name was
+// never seen; "Rytm" is in every product name it has.
+const char* targetFor(int device)
+{
+#ifndef DTTRACK_TEST_RYTM   // (a test build's "Rytm" is a Digitakt, bridge.cpp)
+    if (device == kRytm2) return "Rytm";
+#endif
+    (void) device;
+    return "Digitakt";
+}
 constexpr int kTargetPort = 0;
 constexpr int kMaxInput = 256;              // input events per poll at most
 
@@ -123,6 +131,17 @@ void Worker::pollOnce()
         for (Port& p : ports_) while (p.out.pop(e)) {}   // nowhere to send: drop
         return;
     }
+    const int dev = device.load(std::memory_order_relaxed);
+    if (const char* want = targetFor(dev); !targetName_ || std::strcmp(want, targetName_) != 0)
+    {
+        if (target_ >= 0)   // another device now: what is queued still goes to the old one
+        {
+            drainOut();
+            closeSeq(now);
+        }
+        targetName_ = want;
+        nextTry_ = now;
+    }
     if (target_ < 0)
     {
         if (now >= nextTry_) connect(now);
@@ -132,13 +151,13 @@ void Worker::pollOnce()
         // The Digitakt unplugged (or re-enumerated) takes the connection with it, and
         // sends still succeed: look at the client list.
         nextCheck_ = now + kRetryMs;
-        if (api_.findClient(kTarget) != target_) closeSeq(now);
+        if (api_.findClient(targetName_) != target_) closeSeq(now);
     }
     drainOut();
     if (target_ >= 0)
     {
         readInput(now);
-        samples(now);
+        if (hasSampleNames((Device) dev)) samples(now);
     }
 }
 
@@ -162,7 +181,7 @@ void Worker::connect(double now)
         }
     }
     state.store(kSearching, std::memory_order_relaxed);
-    const int id = api_.findClient(kTarget);
+    const int id = api_.findClient(targetName_);
     if (id < 0) return;
     if (api_.connectTo(h_, outPort_, id, kTargetPort) < 0)
     {
@@ -407,6 +426,7 @@ Worker& worker()
 
 State state() { return (State) worker().state.load(std::memory_order_relaxed); }
 bool sampleName(int track, char* out, int cap, uint32_t* serial) { return worker().sampleName(track, out, cap, serial); }
+void setDevice(Device d) { worker().device.store(d, std::memory_order_relaxed); }
 void requestSamples() { worker().wantSamples.store(true, std::memory_order_release); }
 
 Port* acquire()

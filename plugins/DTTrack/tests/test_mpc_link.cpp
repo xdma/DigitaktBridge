@@ -55,7 +55,8 @@ static void testCodec()
     const uint8_t other[] = {0xF0, 0x00, 0x20, 0x3C, 0x10, 0x00, 0xF7};
     CHECK(!r.feed(other, sizeof other, kind, text));
 
-    CHECK(trackName(3, false) == "DT 3" && trackName(17, false) == "DT Delay" && trackName(0, true) == "DN Main");
+    CHECK(trackName(3, dtb::kDigitakt2) == "DT 3" && trackName(17, dtb::kDigitakt1) == "DT Delay" && trackName(0, dtb::kDigitone2) == "DN Main" &&
+          trackName(3, dtb::kRytm2) == "AR RS/CP" && trackName(20, dtb::kRytm2) == "AR Input");
 }
 
 static void testBuild()
@@ -67,15 +68,15 @@ static void testBuild()
 
     const uint32_t before = link.newSerial();   // an instance that was there already
     // No script yet: no build.
-    CHECK(!link.startBuild({3, 5}, false, 0.0));
+    CHECK(!link.startBuild({3, 5}, dtb::kDigitakt2, 0.0));
     CHECK(link.progress().result == Link::kNoScript);
 
     link.received('h', "1|1.0", 0.0);
     CHECK(link.scriptPresent());
     CHECK(script.got.back().first == 'H');   // answered with our hello
 
-    CHECK(link.startBuild({3, 5}, false, 1.0));
-    CHECK(!link.startBuild({7}, false, 1.0));   // one at a time
+    CHECK(link.startBuild({3, 5}, dtb::kDigitakt2, 1.0));
+    CHECK(!link.startBuild({7}, dtb::kDigitakt2, 1.0));   // one at a time
     CHECK(script.got.back().first == 'B' && script.got.back().second[0] == "2");
     CHECK(link.progress().running && link.progress().total == 2);
     CHECK(link.nextSource() == kNoSource);       // nothing queued until the template is saved
@@ -106,7 +107,7 @@ static void testBuild()
     CHECK(!link.building() && link.progress().result == Link::kDone && link.progress().made == 2);
 
     // A build that gets no instance times out and says so.
-    CHECK(link.startBuild({9}, true, 10.0));
+    CHECK(link.startBuild({9}, dtb::kDigitone2, 10.0));
     link.received('N', "", 10.1);
     CHECK(script.got.back().second[0] == "DN 9");
     link.tick(19.0);
@@ -115,16 +116,16 @@ static void testBuild()
     CHECK(link.nextSource() == kNoSource);
 
     // The script fails: the build ends with its error.
-    CHECK(link.startBuild({2}, false, 20.0));
+    CHECK(link.startBuild({2}, dtb::kDigitakt2, 20.0));
     link.received('F', escape("track limit"), 20.1);
     CHECK(!link.building() && script.got.back().first == 'D' && script.got.back().second[1] == "track limit");
 
     // The script was switched off after its hello: B gets no answer, the build ends as "no script" and the
     // next one is refused at once, until the script says hello again.
-    CHECK(link.startBuild({4}, false, 30.0));
+    CHECK(link.startBuild({4}, dtb::kDigitakt2, 30.0));
     link.tick(38.5);
     CHECK(!link.building() && link.progress().result == Link::kNoScript && !link.scriptPresent());
-    CHECK(!link.startBuild({4}, false, 40.0) && link.progress().result == Link::kNoScript);
+    CHECK(!link.startBuild({4}, dtb::kDigitakt2, 40.0) && link.progress().result == Link::kNoScript);
     link.received('h', "1|1.0", 41.0);
     CHECK(link.scriptPresent());
 

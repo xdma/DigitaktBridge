@@ -38,6 +38,28 @@ int main()
           "audio only: the Digitone II alone");
     check(std::string(deviceName(kDigitone2)) == "Digitone II", "Digitone II: its name");
 
+    // Analog Rytm MKII: a DT1's channels, 12 MIDI tracks on 8 outputs.
+    check(pairsOf(kRytm2) == pairsOf(kDigitakt1) && smallLayout(kRytm2) && !audioOnly(kRytm2), "Rytm: Main, 8 outputs, Input");
+    check(trackCount(kRytm2) == 12, "Rytm: 12 MIDI tracks");
+    const int want[8] = {0, 1, 2, 4, 5, 6, 8, 10};
+    bool pads = autoTrack(kRytm2, -1) == -1 && autoTrack(kRytm2, 8) == -1;
+    for (int p = 0; p < 8; ++p) pads &= autoTrack(kRytm2, p) == want[p] && autoTrack(kDigitakt1, p) == p && autoTrack(kDigitakt2, p + 8) == p + 8;
+    check(pads, "Rytm: each pad's (first) MIDI track; a Digitakt's pads are its tracks");
+    // Every one of the 12 tracks is a pad's first track or that one's partner, once.
+    unsigned seen = 0;
+    for (int p = 0; p < 8; ++p)
+    {
+        const int t = autoTrack(kRytm2, p), o = ar2::partner(t);
+        seen += 1u << t;
+        if (o >= 0) seen += 1u << o;
+        const std::string name = std::string(ar2::kTrackNames[t]) + (o >= 0 ? std::string("/") + ar2::kTrackNames[o] : "");
+        pads &= name == ar2::kPadNames[p];
+    }
+    check(seen == 0xfffu && pads, "Rytm: pads cover the 12 tracks once, names agree");
+    check(triggerNote(kRytm2, 11) == 11 && triggerNote(kRytm2, -1) == -1 && triggerNote(kDigitakt2, 3) == -1 && triggerNote(kNoDevice, 3) == -1,
+          "Rytm: a trigger note per track; a Digitakt has none");
+    check(!hasSampleNames(kRytm2) && hasSampleNames(kDigitakt1) && hasSampleNames(kDigitakt2) && hasSampleNames(kNoDevice), "Rytm: no sample names");
+
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

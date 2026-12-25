@@ -1,7 +1,7 @@
 {
   "name": "DT Track",
   "manufacturer": "Shostak",
-  "version": "1.3.0-beta.1",
+  "version": "1.4.0-beta.1",
   "format": "vst2",
   "kind": "instrument",
   "uid": "SnVB",
@@ -10,7 +10,7 @@
   "category": "Synth",
   "file32": "VST/dt-track-arm32.so",
   "file64": "VST/dt-track-arm64.so",
-  "description": "DT Track: plays a Digitakt II or first Digitakt's tracks (Digitone II: audio only, beta) live over USB (Overbridge) on an MPC track, each with its own MPC effects, and records them to WAV files.",
+  "description": "DT Track: plays a Digitakt II or first Digitakt's tracks (betas: Analog Rytm MKII; Digitone II, audio only) live over USB (Overbridge) on an MPC track, each with its own MPC effects, and records them to WAV files.",
   "author": "Shostak",
   "url": "https://github.com/xdma/DigitaktBridge",
   "license": "GPL-3.0-or-later"

@@ -19,7 +19,7 @@
 #endif
 
 #ifndef DTTRACK_VERSION
-#define DTTRACK_VERSION "1.3.0-beta.1"
+#define DTTRACK_VERSION "1.4.0-beta.1"
 #endif
 
 namespace dtb::mpclink {
@@ -27,12 +27,12 @@ namespace dtb::mpclink {
 std::atomic<bool> g_pool{false};
 
 namespace {
-std::atomic<uint64_t> g_buildRequest{0};   // bit 63: asked; bit 62: Digitone; low bits: the sources
+std::atomic<uint64_t> g_buildRequest{0};   // bit 63: asked; bits 32-39: the device; low bits: the sources
 }
 
-void requestBuild(uint32_t sources, bool digitone)
+void requestBuild(uint32_t sources, Device device)
 {
-    g_buildRequest.store((1ull << 63) | (digitone ? 1ull << 62 : 0) | sources, std::memory_order_release);
+    g_buildRequest.store((1ull << 63) | ((uint64_t) device << 32) | sources, std::memory_order_release);
 }
 
 // ---- codec ----
@@ -134,9 +134,10 @@ bool Reassembler::feed(const uint8_t* m, size_t n, char& kind, std::string& text
     return true;
 }
 
-std::string trackName(int source, bool digitone)
+std::string trackName(int source, Device device)
 {
-    const std::string prefix = digitone ? "DN " : "DT ";
+    const std::string prefix = device == kDigitone2 ? "DN " : device == kRytm2 ? "AR " : "DT ";
+    if (device == kRytm2 && source >= 1 && source <= 8) return prefix + ar2::kPadNames[source - 1];
     if (source >= 1 && source <= 16) return prefix + std::to_string(source);
     static const char* names[] = {"Main", "Delay", "Reverb", "Chorus", "Input"};
     if (source == 0) return prefix + names[0];
@@ -219,7 +220,7 @@ void Link::tick(double now)
         finish(kFailed, "no new DT Track appeared", now);
 }
 
-bool Link::startBuild(const std::vector<int>& sources, bool digitone, double now)
+bool Link::startBuild(const std::vector<int>& sources, Device device, double now)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (building_.load() || sources.empty()) return false;
@@ -234,7 +235,7 @@ bool Link::startBuild(const std::vector<int>& sources, bool digitone, double now
     building_.store(true, std::memory_order_release);
     floor_.store(serial_.load(std::memory_order_acquire), std::memory_order_release);
     queue_.assign(sources.begin(), sources.end());
-    digitone_ = digitone;
+    buildDevice_ = device;
     current_ = kNoSource;
     applied_.store(kNoSource);
     next_.store(kNoSource);
@@ -258,7 +259,7 @@ void Link::nextTrack(double now)
     deadline_ = now + 8.0;
     char colour[16];
     std::snprintf(colour, sizeof colour, "%u", (unsigned) trackColour(current_));
-    sendMessage('T', {trackName(current_, digitone_), colour});
+    sendMessage('T', {trackName(current_, buildDevice_), colour});
 }
 
 void Link::finish(int result, const std::string& error, double now)
@@ -419,7 +420,7 @@ void run()
                 if ((r >> src) & 1u) list.push_back(src);
             for (int src : {0, 17, 18, 19, 20})
                 if ((r >> src) & 1u) list.push_back(src);
-            g_link.startBuild(list, (r >> 62) & 1u, now);
+            g_link.startBuild(list, (Device) ((r >> 32) & 0xffu), now);
         }
         g_link.tick(now);
 

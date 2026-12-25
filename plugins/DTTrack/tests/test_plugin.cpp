@@ -43,6 +43,8 @@ bool sampleName(int track, char* out, int cap, uint32_t* serial)
     return true;
 }
 void requestSamples() { ++g_requests; }
+Device g_device = kNoDevice;
+void setDevice(Device d) { g_device = d; }
 } // namespace dtb::midi
 
 namespace {
@@ -54,11 +56,11 @@ void check(bool ok, const char* what)
     if (!ok) ++g_failures;
 }
 
-std::atomic<int> g_automate[80] = {};   // audioMasterAutomate calls per parameter index
+std::atomic<int> g_automate[128] = {};   // audioMasterAutomate calls per parameter index
 VstIntPtr host(AEffect*, VstInt32 opcode, VstInt32 index, VstIntPtr, void*, float)
 {
     if (opcode == audioMasterVersion) return 2400;
-    if (opcode == audioMasterAutomate && index >= 0 && index < 80) ++g_automate[index];
+    if (opcode == audioMasterAutomate && index >= 0 && index < 128) ++g_automate[index];
     return 0;
 }
 void clearAutomate() { for (auto& a : g_automate) a.store(0); }
@@ -541,7 +543,7 @@ void testBuildOrder()
     const std::vector<uint8_t> state = saveChunk(first);
     ml::Link& l = ml::link();
     l.received('h', "1|1.0", dtb::nowSeconds());
-    check(l.startBuild({8}, false, dtb::nowSeconds()), "build_order: started");
+    check(l.startBuild({8}, dtb::kDigitakt1, dtb::nowSeconds()), "build_order: started");
     l.received('N', "", dtb::nowSeconds());
     {
         Plug made;
@@ -561,7 +563,7 @@ void testBuildOrder()
         check(order, "build_order: done is said 50 ms or more after the last pad was told");
     }
     // An instance closed before it said so gives its source back.
-    check(l.startBuild({5}, false, dtb::nowSeconds()), "build_order: started again");
+    check(l.startBuild({5}, dtb::kDigitakt1, dtb::nowSeconds()), "build_order: started again");
     l.received('N', "", dtb::nowSeconds());
     {
         Plug gone;
@@ -629,6 +631,66 @@ int main()
         check(p.e->getParameter(p.e, kAudioIdx) == 0.0f, "audio_only: 0 on a Digitakt II");
         p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
         check(std::string(text) == "Connected: Digitakt II", "audio_only: a Digitakt II is connected as before");
+        dtb::testSetState(dtb::kStopped);
+    }
+
+    {
+        // An Analog Rytm MKII (device.h): its flag, both lines, trigger notes, its CCs, the shared outputs.
+        constexpr int kRytmIdx = 94;
+        Plug p;
+        check(paramName(p.e, kRytmIdx) == "Rytm" && p.e->dispatcher(p.e, effCanBeAutomated, kRytmIdx, 0, nullptr, 0) == 0,
+              "rytm: a hidden parameter, not automatable");
+        dtb::testSetState(dtb::kStreaming);
+        dtb::testSetDevice(dtb::kRytm2);
+        p.process(400);
+        p.sent();
+        auto display = [&](int i) {
+            char text[64] = "";
+            p.e->dispatcher(p.e, effGetParamDisplay, i, 0, text, 0);
+            return std::string(text);
+        };
+        check(p.e->getParameter(p.e, kRytmIdx) == 1.0f && p.e->getParameter(p.e, 63) == 1.0f && p.e->getParameter(p.e, 69) == 0.0f,
+              "rytm: Rytm 1, Model 1 (the small layout), Audio Only 0");
+        check(display(kStatusIdx) == "Connected: Rytm MKII (beta)" && display(kStatusIdx + 1) == "MIDI: BD", "rytm: both lines");
+        check(display(kRytmIdx) == "Not supported on Rytm MKII", "rytm: the LFO2 page's note");
+        check(dtb::midi::g_device == dtb::kRytm2, "rytm: the MIDI worker is told");
+        check(display(ccIndex("s_length")) == "End 120" && display(ccIndex("l1_dest")) == "n/a", "rytm: Length reads as its END, no destination");
+        setSrc(p, 8, true);
+        setSrc(p, 1, false);
+        clearAutomate();
+        p.process(2);
+        check(display(kStatusIdx + 1) == "MIDI: CY (CB: MIDI Track 12)" && g_automate[kStatusIdx + 1] >= 1, "rytm: pad CY/CB plays CY (Auto)");
+        p.sent();
+        p.midi(0x90, 60, 100);
+        p.process(1);
+        auto played = p.sent();
+        check(played.size() == 1 && played[0].kind == dtb::midi::kNoteOn && played[0].channel == 10 && played[0].a == 10 && played[0].b == 100,
+              "rytm: an MPC note on pad CY/CB is CY's trigger: note 10 on channel 11");
+        p.midi(0x80, 60, 0);
+        p.process(1);
+        p.sent();
+        setMidi(p, 12);   // Track 11: CY again, without the hint
+        clearAutomate();
+        p.process(2);
+        check(display(kStatusIdx + 1) == "MIDI: CY" && g_automate[kStatusIdx + 1] >= 1, "rytm: the same track picked by hand: the MPC is told the new text");
+        setMidi(p, 13);   // Track 12
+        p.process(400);
+        p.sent();
+        p.midi(0x90, 72, 90);
+        p.process(1);
+        played = p.sent();
+        check(played.size() == 1 && played[0].channel == 11 && played[0].a == 11, "rytm: MIDI Track 12 plays CB: note 11 on channel 12");
+        p.midi(0x80, 72, 0);
+        p.process(1);
+        p.sent();
+        p.setPlain(ccIndex("s_level"), 50, 127);
+        p.process(2);
+        const auto out = p.sent();
+        check(out.size() == 1 && out[0].kind == dtb::midi::kCC && out[0].channel == 11 && out[0].a == 31, "rytm: Track 12 (CB) gets Level as CC 31 on channel 12");
+        setMidi(p, 0);
+        dtb::testSetDevice(dtb::kDigitakt2);
+        p.process(2);
+        check(p.e->getParameter(p.e, kRytmIdx) == 0.0f && p.e->getParameter(p.e, 63) == 0.0f, "rytm: 0 on a Digitakt II");
         dtb::testSetState(dtb::kStopped);
     }
 

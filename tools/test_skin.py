@@ -110,10 +110,12 @@ for tab in tabs:
         bound = sorted(bound_param(b) for b in buttons)
         want = sorted(list(range(index["Src Main"], index["Src Input"] + 1)) +
                       [index["Src Main"], index["Src Input"]] +
+                      list(range(index["Src Main"] + 1, index["Src Main"] + 9)) +
+                      list(range(index["Pick Main"] + 1, index["Pick Main"] + 9)) +
                       list(range(index["Pick Main"], index["Pick Input"] + 1)) +
                       [index["Pick Main"], index["Pick Input"], index["Read"], index["Global"],
                        index["Rec"], index["Rec All"], index["Rec Int"], index["Rec Pool"], index["Build"], index["Create"]])
-        check(bound == want, "MAIN: 21 source pads and 21 picks (MAIN and INPUT twice each: one per model), Read, "
+        check(bound == want, "MAIN: 21 source pads and 21 picks (MAIN, INPUT and 1-8 twice each: one per model), Read, "
                              "Global, Rec, Rec All, Rec Int, Rec Pool, Build, Create as buttons")
         lines = sorted(bound_param(l) for l in labels)
         check(lines == sorted([index["Status"], index["Sample"], index["Rec Line"]]), "MAIN: the status, sample and REC lines")
@@ -148,6 +150,11 @@ audio = index.get("Audio Only", -1)
 WITH_MIDI = "IndexedEnabling/0/2/Parameter %d" % audio
 AUDIO_ONLY = "IndexedEnabling/1/2/Parameter %d" % audio
 check(audio >= 0, "Audio Only parameter exists")
+# an Analog Rytm (Rytm 1, Model 1 too): pads 1-8 named after its outputs, what only it lacks hidden
+rytm = index.get("Rytm", -1)
+NOT_RYTM = "IndexedEnabling/0/2/Parameter %d" % rytm
+RYTM_ONLY = "IndexedEnabling/1/2/Parameter %d" % rytm
+check(rytm >= 0, "Rytm parameter exists")
 # build mode (mpc_link.h): the source pads and READ shown at Build 0, the picks and CREATE at Build 1
 build = index.get("Build", -1)
 NORMAL = "IndexedEnabling/0/2/Parameter %d" % build
@@ -163,12 +170,17 @@ by_tab = {t["tabName"]: t["componentDefinition"]["componentsData"] for t in tabs
 main_btns = [e for e in by_tab["MAIN"] if e["componentData"]["type"] == "Button"]
 twice = (index["Src Main"], index["Src Input"])
 twice = twice + (index["Pick Main"], index["Pick Input"])
-main_btn = {bound_param(e): e for e in main_btns if bound_param(e) not in twice}
+main_btn = {bound_param(e): e for e in main_btns if bound_param(e) not in twice and RYTM_ONLY not in handles(e)}
 for first, mode, what in ((index["Src Main"], NORMAL, "source pads"), (index["Pick Main"], BUILDING, "picks")):
     hidden = [first + t for t in range(9, 17)] + [first + 17, first + 18, first + 19]
     check(all(handles(main_btn[p]) == [DT2_ONLY, mode] for p in hidden),
           "MAIN %s: 9-16, DELAY, REVERB, CHORUS hidden on a DT1" % what)
-    check(all(handles(main_btn[first + t]) == [mode] for t in range(1, 9)), "MAIN %s: 1-8 shown on both models" % what)
+    check(all(handles(main_btn[first + t]) == [NOT_RYTM, mode] for t in range(1, 9)), "MAIN %s: 1-8 shown on both Digitakts" % what)
+    named = {bound_param(e): e for e in main_btns if handles(e) == [RYTM_ONLY, mode]}
+    check(sorted(named) == [first + t for t in range(1, 9)] and
+          all(rect(named[p]["bounds"]["bounds"]) == rect(main_btn[p]["bounds"]["bounds"]) for p in named) and
+          all(named[first + t]["componentData"]["data"]["onImage"].endswith("rytm_%d_on.png" % t) for t in range(1, 9)),
+          "MAIN %s: on a Rytm, its named pads in 1-8's places" % what)
     pad9 = rect(main_btn[first + 9]["bounds"]["bounds"])
     for pname in (first, first + 20):
         both = [e for e in main_btns if bound_param(e) == pname]
@@ -184,7 +196,7 @@ for first, mode, what in ((index["Src Main"], NORMAL, "source pads"), (index["Pi
           "MAIN %s: in the source pads' places" % what)
 kept = [index["Rec"], index["Rec All"], index["Rec Int"], index["Rec Pool"], index["Build"], index["Global"]]
 check(all(handles(main_btn[p]) == [] for p in kept), "MAIN: REC, ALL, INT, POOL, BUILD, GLOBAL always shown")
-check(handles(main_btn[index["Read"]]) == [WITH_MIDI, NORMAL], "MAIN: READ hidden on an audio-only device and in build mode")
+check(handles(main_btn[index["Read"]]) == [WITH_MIDI, NOT_RYTM, NORMAL], "MAIN: READ hidden on an audio-only device, on a Rytm and in build mode")
 check(handles(main_btn[index["Create"]]) == [BUILDING] and
       rect(main_btn[index["Create"]]["bounds"]["bounds"]) == rect(main_btn[index["Read"]]["bounds"]["bounds"]),
       "MAIN: CREATE in READ's place, only in build mode")
@@ -199,11 +211,14 @@ check(handles(slot("FX", "Chorus")) == [DT2_ONLY, WITH_MIDI] and
       "FX: only Chorus hidden on a DT1, all hidden on an audio-only device")
 check(all(handles(slot("LFO3", n)) == [DT2_ONLY, WITH_MIDI] for n in KNOBS["LFO3"]), "LFO3: its knobs hidden on a DT1")
 check(all(handles(slot("MAIN", n)) == [] for n in ("Volume", "Extra")) and
-      all(handles(slot("MAIN", n)) == [WITH_MIDI] for n in ("Transpose", "MIDI")),
-      "MAIN: Volume and Extra always shown, Transpose and MIDI hidden on an audio-only device")
+      handles(slot("MAIN", "MIDI")) == [WITH_MIDI] and handles(slot("MAIN", "Transpose")) == [NOT_RYTM, WITH_MIDI],
+      "MAIN: Volume and Extra always shown, Transpose and MIDI hidden on an audio-only device, Transpose on a Rytm")
 knob_pages = [t for t in KNOBS if t not in ("MAIN", "LFO3", "FX")]
-check(all(handles(slot(t, n)) == [WITH_MIDI] for t in knob_pages for n in KNOBS[t]),
-      "SRC, FLTR, AMP, LFO1, LFO2: knobs hidden on an audio-only device")
+check(all(handles(slot(t, n)) == ([NOT_RYTM, WITH_MIDI] if t == "LFO2" or n == "LFO1 Dst" else [WITH_MIDI])
+          for t in knob_pages for n in KNOBS[t]),
+      "SRC, FLTR, AMP, LFO1, LFO2: knobs hidden on an audio-only device; LFO1 Dst and LFO2 on a Rytm")
+rnotes = [(t, handles(e)) for t, comps in by_tab.items() for e in comps if bound_param(e) == rytm]
+check(rnotes == [("LFO2", [RYTM_ONLY])], "LFO2: the Rytm note, shown only on a Rytm; Rytm bound nowhere else")
 for t in KNOBS:
     anotes = [e for e in by_tab[t] if e["componentData"]["type"] == "Label" and bound_param(e) == audio]
     want = 0 if t == "MAIN" else 1
@@ -222,7 +237,7 @@ V2_KEYS = ["version", "acceptsHWFocus", "showWhenDataModelInvalid", "whenVisible
 v2 = [e["bounds"] for e in entries if "additionalInvalidatingHandles" in e["bounds"]]
 check(v2 and all(b["version"] == 2 and list(b.keys()) == V2_KEYS for b in v2), "conditional bounds: version 2, key order")
 qmaps = [m["Q-Links"] for m in ql["Screen Mode Q-Links"]["map"]] + [ql["Program Mode Q-Links"]]
-check(all(model not in q.values() for q in qmaps), "no Q-Link on Model")
+check(all(model not in q.values() and rytm not in q.values() for q in qmaps), "no Q-Link on Model or Rytm")
 
 # images: all present, memory budget
 images = set(re.findall(r'"(?:image|filmStrip|onImage|offImage|foregroundImage|backgroundImage)": "([^"]+)"', tui_text))

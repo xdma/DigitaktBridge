@@ -16,6 +16,7 @@
 #pragma once
 
 #include "alsa_dl.h"
+#include "device.h"
 #include "elektron_sysex.h"
 
 #include <atomic>
@@ -131,6 +132,7 @@ public:
     void releasePort(Port* p);
 
     std::atomic<int> state{kNoAlsa};
+    std::atomic<int> device{kNoDevice};     // whose MIDI port to use (setDevice)
     std::atomic<bool> wantSamples{false};   // any thread: read the sample names again (once, ~200 ms later)
 
     // Any thread: the sample name of track t (0..15) into out; serial changes whenever it
@@ -161,6 +163,7 @@ private:
 
     Port ports_[kMaxPorts];
 
+    const char* targetName_ = nullptr;      // the part of the ALSA client's name looked for
     void* h_ = nullptr;
     int outPort_ = -1, inPort_ = -1, target_ = -1;
     double nextTry_ = 0, nextCheck_ = 0, nextStatus_ = 0;
@@ -198,5 +201,9 @@ Worker& worker();
 State state();
 bool sampleName(int track, char* out, int cap, uint32_t* serial);
 void requestSamples();
+
+// The device the bridge plays (any thread): the worker connects to that one's port, so one device's CC
+// numbers never reach another. A device without sample names gets no SysEx (device.h).
+void setDevice(Device d);
 
 } // namespace dtb::midi

@@ -503,3 +503,37 @@ MPC 3.11.0.12 on the Live III, first Digitakt, SDK pinned at release 1.2. Design
 - **Open:** a resync counter jump (1 to 82) seen once during the first session, not reproduced after (Tasker
   T-2259). Not checked: the track limit with UnlimitedTracks off (the script reports a CreateTrack that adds no
   track as an error), a Digitakt II.
+
+## Step 17: Analog Rytm MKII, beta (2026-12-24)
+
+Not measured: there is no Rytm here. A user asked for it and offered to test. Version 1.4.0-beta.1.
+
+- **Audio.** Overwitch's `res/devices.json`: pid 2888 (0x0B48), protocol 2, 12 outputs (Main L/R, BD, SD, RS/CP, BT,
+  LT, MT/HT, CH/OH, CY/CB, Input L/R), 12 inputs. The outputs are laid out like a first Digitakt's, so the same
+  `toCanonical()` serves. 12 inputs make the silent host-to-device stream wider than the Digitakt II's (8).
+  Overwitch's hwdb also names pid 0x0010 "Analog Rytm MKII Overbridge" (not in its devices.json): not supported.
+- **CC numbers** (`cc_params.h`, `Def::ar`). Source: the Analog Rytm **MKI** manual, OS 1.71 (2024-10-16),
+  appendix C. The MKII manual was not read (its PDF was too big to fetch); midi.guide's MKII table has the same numbers.
+  18 of the 28 controls. The sample's Tune takes 40-88, Start and End 0-120. LFO Depth has an LSB (118), Speed has
+  none. CCs 16-23 are the SYNTH page, a different parameter per machine: not used.
+- **LFO destination** (CC 105, 0-41): the values' meaning is published nowhere we found. To add it: PARAM OUTPUT = CC, turn
+  DST through its list, note the CC 105 value of each name.
+- **Notes.** The manual (8.6, appendix C): notes 0-11 trigger tracks 1-12 when they are on channels 1-12; notes 12-59
+  play the *active* track chromatically. It does not say what 12-59 do on a track's own channel. So DT Track sends
+  note N-1 on channel N for whatever is played, and Transpose is hidden.
+- **Shared voices.** 12 tracks, 8 voices and outputs: an audio pad is not a MIDI track (`device.h`, `kPadTrack`).
+- **MIDI port.** The worker looks for an ALSA client with "Rytm" in its name (assumed: the name was never seen), only
+  while the bridge plays a Rytm, so its CC numbers never reach a Digitakt plugged in too. No SysEx is sent.
+- **Screen.** A new display parameter Rytm (index 94); Model is 1 too, so the first Digitakt's layout applies.
+- **Checked on the Mac:** unit tests, the skin tests, the host simulator.
+- **Checked on the MPC (2026-12-24, 3.11.0.12)**, first Digitakt playing as a Rytm (`build.py --define
+  DTTRACK_TEST_RYTM=1`):
+  - Screen: "Connected: Rytm MKII (beta)", the named pads, no READ, Transpose, Chorus or LFO1 Dst; Length reads
+    "End 120"; LFO2 and LFO3 say "Not supported on Rytm MKII". A shared pad: "MIDI: CH (OH: MIDI Track 10)".
+  - Dima heard Digitakt track 1 alone on pad BD, dull after Freq was turned to 21 (43 messages sent, 0 errors). Every
+    MPC pad played it at one pitch.
+  - BUILD of the other 7: sources right, MIDI on tracks 2, 3, 5, 6, 7, 9, 11, the one name looked at was "AR SD"; no
+    new underruns or resyncs.
+  - The normal build after it: the Digitakt 1 screen and sample names as before; BUILD of 7, then of 4 more.
+- **Not checked:** a real Rytm: its audio stream on the MPC, MIDI port name, CC numbers, notes and levels. A Digitakt II
+  with this build. Notes through MIDI = Track N, recording and POOL as a Rytm (unit tests only).
