@@ -752,7 +752,7 @@ private:
             const uint32_t picks = pickedMask() & dtb::pairsOf(dev);
             if (build && displayHold_ <= 0 && picks)
             {
-                dtb::mpclink::requestBuild(picks, dev);
+                dtb::mpclink::requestBuild(picks, dev, unit_.load(std::memory_order_relaxed));
                 set(kBuild, 0.0f);
                 notifyHostParameterChanged(kBuild);
                 lastBuild_ = 0;

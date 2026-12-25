@@ -27,12 +27,12 @@ namespace dtb::mpclink {
 std::atomic<bool> g_pool{false};
 
 namespace {
-std::atomic<uint64_t> g_buildRequest{0};   // bit 63: asked; bits 32-39: the device; low bits: the sources
+std::atomic<uint64_t> g_buildRequest{0};   // bit 63: asked; bits 40-47: the place + 1; 32-39: the device; low bits: the sources
 }
 
-void requestBuild(uint32_t sources, Device device)
+void requestBuild(uint32_t sources, Device device, int unit)
 {
-    g_buildRequest.store((1ull << 63) | ((uint64_t) device << 32) | sources, std::memory_order_release);
+    g_buildRequest.store((1ull << 63) | ((uint64_t) (unit + 1) << 40) | ((uint64_t) device << 32) | sources, std::memory_order_release);
 }
 
 // ---- codec ----
@@ -134,9 +134,9 @@ bool Reassembler::feed(const uint8_t* m, size_t n, char& kind, std::string& text
     return true;
 }
 
-std::string trackName(int source, Device device)
+std::string trackName(int source, Device device, const std::string& tag)
 {
-    const std::string prefix = device == kDigitone2 ? "DN " : device == kRytm2 ? "AR " : "DT ";
+    const std::string prefix = (tag.empty() ? trackPrefix(device) : tag) + " ";
     if (device == kRytm2 && source >= 1 && source <= 8) return prefix + ar2::kPadNames[source - 1];
     if (source >= 1 && source <= 16) return prefix + std::to_string(source);
     static const char* names[] = {"Main", "Delay", "Reverb", "Chorus", "Input"};
@@ -152,6 +152,26 @@ uint32_t trackColour(int source)
     if (source >= 9 && source <= 16) return 0xFFF2C230u;
     if (source == 0) return 0xFFD8452Eu;
     return 0xFF3F9A9Fu;
+}
+
+std::vector<std::string> Announcer::step(const UnitList& units, const bool (&streaming)[kMaxUnits])
+{
+    std::vector<std::string> lines;
+    for (int u = 0; u < kMaxUnits; ++u)
+    {
+        const Ident now = streaming[u] ? units.ident[u] : 0;
+        if (playing_[u] && now != playing_[u])
+        {
+            bool others = false;
+            for (int v = 0; v < kMaxUnits; ++v) others = others || (v != u && playing_[v]);
+            lines.push_back((others ? name_[u] + ": " : "") + "USB connection lost");
+        }
+        const bool came = now && now != playing_[u];
+        playing_[u] = now;
+        if (now) name_[u] = unitName(units, u);   // (its letter changes when a second one of its model comes)
+        if (came) lines.push_back("Connected: " + name_[u]);
+    }
+    return lines;
 }
 
 // ---- protocol ----
@@ -220,7 +240,7 @@ void Link::tick(double now)
         finish(kFailed, "no new DT Track appeared", now);
 }
 
-bool Link::startBuild(const std::vector<int>& sources, Device device, double now)
+bool Link::startBuild(const std::vector<int>& sources, Device device, double now, const std::string& prefix)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (building_.load() || sources.empty()) return false;
@@ -236,6 +256,7 @@ bool Link::startBuild(const std::vector<int>& sources, Device device, double now
     floor_.store(serial_.load(std::memory_order_acquire), std::memory_order_release);
     queue_.assign(sources.begin(), sources.end());
     buildDevice_ = device;
+    buildPrefix_ = prefix;
     current_ = kNoSource;
     applied_.store(kNoSource);
     next_.store(kNoSource);
@@ -259,7 +280,7 @@ void Link::nextTrack(double now)
     deadline_ = now + 8.0;
     char colour[16];
     std::snprintf(colour, sizeof colour, "%u", (unsigned) trackColour(current_));
-    sendMessage('T', {trackName(current_, buildDevice_), colour});
+    sendMessage('T', {trackName(current_, buildDevice_, buildPrefix_), colour});
 }
 
 void Link::finish(int result, const std::string& error, double now)
@@ -375,39 +396,6 @@ std::string deviceNames()
     return all;
 }
 
-// The devices came or went: say so on the MPC's screen.
-class Announcer
-{
-public:
-    void step()
-    {
-        const UnitList list = units();
-        for (int u = 0; u < kMaxUnits; ++u)
-        {
-            const Ident now = state(u) == kStreaming ? list.ident[u] : 0;
-            if (now == playing_[u]) continue;
-            if (playing_[u] && list.count() < 2 && !others(u)) g_link.message("DT Track", "USB connection lost");
-            else if (playing_[u]) g_link.message("DT Track", name_[u] + ": USB connection lost");
-            if (now)
-            {
-                name_[u] = unitName(list, u);
-                g_link.message("DT Track", "Connected: " + name_[u]);
-            }
-            playing_[u] = now;
-        }
-    }
-
-private:
-    bool others(int me) const
-    {
-        for (int u = 0; u < kMaxUnits; ++u)
-            if (u != me && playing_[u]) return true;
-        return false;
-    }
-    Ident playing_[kMaxUnits] = {};
-    std::string name_[kMaxUnits];
-};
-
 void run()
 {
     nameThread();
@@ -457,11 +445,14 @@ void run()
                 if ((r >> src) & 1u) list.push_back(src);
             for (int src : {0, 17, 18, 19, 20})
                 if ((r >> src) & 1u) list.push_back(src);
-            g_link.startBuild(list, (Device) ((r >> 32) & 0xffu), now);
+            g_link.startBuild(list, (Device) ((r >> 32) & 0xffu), now, trackPrefix(units(), (int) ((r >> 40) & 0xffu) - 1));
         }
         g_link.tick(now);
 
-        announcer.step();
+        // The devices came or went: say so on the MPC's screen.
+        bool streaming[kMaxUnits];
+        for (int u = 0; u < kMaxUnits; ++u) streaming[u] = state(u) == kStreaming;
+        for (const std::string& line : announcer.step(units(), streaming)) g_link.message("DT Track", line);
 
         std::deque<std::string> out;
         {

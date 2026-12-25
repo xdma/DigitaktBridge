@@ -20,6 +20,7 @@
 #pragma once
 
 #include "device.h"
+#include "units.h"
 
 #include <atomic>
 #include <cstdint>
@@ -57,8 +58,20 @@ private:
 };
 
 // Track names and colours for BUILD.
-std::string trackName(int source, Device device);
+// prefix: "DT2" for "DT2 3" (trackPrefix(), units.h); empty: the device's usual one ("DT 3", "DN 3", "AR BD").
+std::string trackName(int source, Device device, const std::string& prefix = "");
 uint32_t trackColour(int source);
+
+// What to say on the MPC's screen when devices start or stop streaming (the link thread asks on every round).
+class Announcer
+{
+public:
+    std::vector<std::string> step(const UnitList& units, const bool (&streaming)[kMaxUnits]);
+
+private:
+    Ident playing_[kMaxUnits] = {};
+    std::string name_[kMaxUnits];
+};
 
 // ---- the protocol (one per process; tested with a fake transport) ----
 
@@ -79,8 +92,8 @@ public:
     bool scriptPresent() const { return scriptPresent_.load(std::memory_order_acquire); }
 
     // BUILD: start making one track per source (any order kept). Returns false if the script is not
-    // there or a build runs. device: names "DN 3" or "AR BD" instead of "DT 3".
-    bool startBuild(const std::vector<int>& sources, Device device, double now);
+    // there or a build runs. device, prefix: the tracks' names (trackName()).
+    bool startBuild(const std::vector<int>& sources, Device device, double now, const std::string& prefix = "");
     bool building() const { return building_.load(std::memory_order_acquire); }
 
     // The source the next new instance should take (kNoSource: none). Instances whose serial is at most
@@ -132,6 +145,7 @@ private:
     std::atomic<double> resultAt_{-1e9};
     void store(const Progress& p);
     Device buildDevice_ = kNoDevice;
+    std::string buildPrefix_;
     int current_ = kNoSource;    // the source asked for (T sent), waiting for its instance
     double deadline_ = 0.0;
     bool waitingTemplate_ = false;
@@ -148,7 +162,8 @@ Link& link();
 // Set by the instances (POOL switch, linked): takes go to the pool when on.
 extern std::atomic<bool> g_pool;
 
-// CREATE (audio thread): ask the link thread to start a build of these sources (bit s = pair s).
-void requestBuild(uint32_t sources, Device device);
+// CREATE (audio thread): ask the link thread to start a build of these sources (bit s = pair s) of the device at
+// place `unit` (bridge.h; -1: not there).
+void requestBuild(uint32_t sources, Device device, int unit);
 
 } // namespace dtb::mpclink
