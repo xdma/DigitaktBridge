@@ -29,10 +29,10 @@ std::atomic<uint64_t> g_written{0};
 std::atomic<bool> g_streaming{true};
 }
 namespace dtb {
-State state() { return g_streaming.load() ? kStreaming : kSearching; }
-Device device() { return kDigitakt2; }
-const float* ring() { return g_ring.data(); }
-uint64_t written() { return g_written.load(); }
+State state(int) { return g_streaming.load() ? kStreaming : kSearching; }
+UnitList units() { UnitList l; l.ident[0] = makeIdent(kDigitakt2, "a"); return l; }
+const float* ring(int) { return g_ring.data(); }
+uint64_t written(int) { return g_written.load(); }
 }
 namespace dtb::midi {
 bool sampleName(int track, char* out, int cap, uint32_t*)

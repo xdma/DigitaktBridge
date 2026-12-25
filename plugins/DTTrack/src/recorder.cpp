@@ -348,7 +348,7 @@ void runTake()
         const int track = s.midiTrack.load(std::memory_order_relaxed);
         if (track >= 0 && !dtb::midi::sampleName(track, sample, sizeof sample, nullptr)) sample[0] = 0;
         // A Rytm: the output's name ("T03 RS_CP"); it has no sample names.
-        if (device() == kRytm2)
+        if (identDevice(units().ident[0]) == kRytm2)
             for (int pad = 1; pad <= 8; ++pad)
                 if (mask == (1u << pad)) std::snprintf(sample, sizeof sample, "%s", ar2::kPadNames[pad - 1]);
         std::string name = fileName(mask, sample);
@@ -379,7 +379,7 @@ void runTake()
     {
         reap(false);
         if (t->error.load() != kNone || !g_run.load()) break;
-        if (state() != kStreaming) { t->usb = true; break; }
+        if (state(0) != kStreaming) { t->usb = true; break; }
         // The read position first, then the end: Stop stores its end before it moves the read position,
         // so a read position seen here never runs past an end not yet seen.
         const uint64_t readPos = g_readPos.load(std::memory_order_acquire);
@@ -394,8 +394,8 @@ void runTake()
 
         if (!g_hold.load(std::memory_order_relaxed))
         {
-            const float* ring = dtb::ring();
-            const Window win = copyWindow(cursor, end, written(), readPos);
+            const float* ring = dtb::ring(0);
+            const Window win = copyWindow(cursor, end, written(0), readPos);
             if (win.lost > 0)   // fell behind the ring: those frames are gone
             {
                 for (auto& m : t->members)
@@ -413,7 +413,7 @@ void runTake()
                                m->slot->gain.load(std::memory_order_relaxed), mixed.data());
                     std::atomic_thread_fence(std::memory_order_acquire);
                     // Torn by the writer (it fills a whole USB delivery before it counts it)?
-                    const bool overwritten = written() + (uint64_t) kBurstFrames > cursor + (uint64_t) kRingFrames;
+                    const bool overwritten = written(0) + (uint64_t) kBurstFrames > cursor + (uint64_t) kRingFrames;
                     if (overwritten) t->gap = true;
                     if (!push(*m, overwritten ? zeros.data() : mixed.data(), n, zeros.data())) t->gap = true;
                 }
@@ -545,7 +545,7 @@ void onBlock(Slot* s, bool playing, bool posValid, double pos, int frames)
     {
         if (playing)
         {
-            if (posValid && !g_active.load(std::memory_order_acquire) && state() == kStreaming)
+            if (posValid && !g_active.load(std::memory_order_acquire) && state(0) == kStreaming)
             {
                 uint32_t members = 0;
                 for (int i = 0; i < kMaxSlots; ++i)

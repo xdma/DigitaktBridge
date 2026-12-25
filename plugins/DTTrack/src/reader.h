@@ -1,16 +1,17 @@
-// reader.h - reads the sum of a set of stereo pairs from the shared Overbridge ring and
-// resamples it 48 kHz -> 44.1 kHz. The read position comes from the process-wide
-// timeline (timeline.h), so every reader, in every instance, reads the same stream
+// reader.h - reads the sum of a set of stereo pairs from one unit's Overbridge ring (bridge.h) and
+// resamples it 48 kHz -> 44.1 kHz. The read position comes from the unit's
+// timeline (timeline.h), so every reader of that unit, in every instance, reads the same stream
 // frame at the same host sample: pairs are sample-aligned within and across instances.
 // The latency kept is the largest any instance asks for (its Extra).
 //
-// Clicks are avoided in three places:
+// Clicks are avoided in four places:
 //   - starting from silence (first block, after an underrun): fade in over kFadeFrames;
 //   - a resync while playing (read position jumps): crossfade from the old position
 //     to the new one over kFadeFrames (fade in instead if the old one is no longer
 //     readable);
 //   - a pair turned on or off: its own weight fades in or out over kFadeFrames at the same
-//     position (the others keep playing).
+//     position (the others keep playing);
+//   - another unit: the pairs fade out on the old one first, then fade in on the new one.
 // An underrun itself still cuts to silence: there is no data left to fade out with.
 //
 // Audio-thread only (process()), except prepare()/reset().
@@ -34,6 +35,7 @@ public:
         playing_ = false;
         lastPosValid_ = false;
         cursor_ = TimelineCursor();
+        model_ = Model();
         fade_ = 0.0f;
         xLeft_ = 0;
         for (float& w : w_) w = 0.0f;
@@ -50,31 +52,42 @@ public:
     // each with its own weight that fades in or out over kFadeFrames when its bit changes. outL/outR
     // are already zeroed. gain: smoothed gain state, moved toward targetGain. The shared timeline is
     // stepped every block, also with an empty mask, so a reader never loses its place in the cycle.
-    // Returns false (outputs left silent) when there is nothing to play.
-    bool process(InstanceStats* slot, uint32_t mask, float* outL, float* outR, int n,
+    // wantUnit: the unit to play (-1: none, silence). A new one is taken once the old one has faded out,
+    // at once if it no longer streams. Returns false (outputs left silent) when there is nothing to play.
+    bool process(int wantUnit, InstanceStats* slot, uint32_t mask, float* outL, float* outR, int n,
                  float extraMs, float* gain, float targetGain)
     {
         mask &= (1u << kNumSources) - 1;
+        if (wantUnit != unit_)
+        {
+            if (playing_ && state(unit_) == kStreaming)
+                mask = 0;
+            else
+            {
+                reset();
+                unit_ = wantUnit;
+            }
+        }
         lastPosValid_ = false;
         const double own = targetFrames(extraMs);
         if (slot) slot->targetFrames.store((float) own, std::memory_order_relaxed);
 
-        const float* ring = dtb::ring();
-        Timeline& tl = timeline();
-        if (state() != kStreaming || !ring)
+        const float* ring = dtb::ring(unit_);
+        if (unit_ < 0 || state(unit_) != kStreaming || !ring)
         {
-            tl.invalidate();
+            if (unit_ >= 0) timeline(unit_).invalidate();
             model_ = Model();   // (a reconnect starts a new model: never reuse the old one)
             silent();
             return false;
         }
+        Timeline& tl = timeline(unit_);
         Model m;
-        if (model(m)) model_ = m;   // (a read that lost to the writer: the last good model will do)
+        if (model(unit_, m)) model_ = m;   // (a read that lost to the writer: the last good model will do)
         else if (model_.rate <= 0.0) { silent(); return false; }
 
         // This block's place on the shared timeline.
         const double now = nowSeconds();
-        const uint64_t w = written();
+        const uint64_t w = written(unit_);
         const double streamNow = model_.frames + model_.rate * (now - model_.time);
         TimelineStep st;
         if (!tl.step(cursor_, n, now, streamNow, sharedTarget(own), model_.rate / kHostRate,
@@ -189,6 +202,7 @@ public:
     // timeline while streaming (also with nothing to play). The recorder cuts takes there (recorder.h).
     double lastPos() const { return lastPos_; }
     bool lastPosValid() const { return lastPosValid_; }
+    int unit() const { return unit_; }   // the unit that block read (the old one while it fades out)
 
     // Blocks in a row that continued exactly where the previous one ended (tests, status).
     int debugContinuousBlocks() const { return continuousBlocks_; }
@@ -267,6 +281,7 @@ private:
     }
 
     int maxBlock_ = 512;
+    int unit_ = -1;
     double lastPos_ = 0.0;
     bool lastPosValid_ = false;
     int continuousBlocks_ = 0;

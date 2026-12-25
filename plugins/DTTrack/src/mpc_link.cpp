@@ -365,10 +365,48 @@ int g_members = 0;
 std::atomic<bool> g_quit{false};
 std::thread g_thread;
 
-const char* deviceText(Device d)
+// Every device there, for the hello: "Digitakt II, Rytm MKII".
+std::string deviceNames()
 {
-    return d == kNoDevice ? "" : deviceName(d);
+    const UnitList list = units();
+    std::string all;
+    for (int u = 0; u < kMaxUnits; ++u)
+        if (list.ident[u]) all += (all.empty() ? "" : ", ") + unitName(list, u);
+    return all;
 }
+
+// The devices came or went: say so on the MPC's screen.
+class Announcer
+{
+public:
+    void step()
+    {
+        const UnitList list = units();
+        for (int u = 0; u < kMaxUnits; ++u)
+        {
+            const Ident now = state(u) == kStreaming ? list.ident[u] : 0;
+            if (now == playing_[u]) continue;
+            if (playing_[u] && list.count() < 2 && !others(u)) g_link.message("DT Track", "USB connection lost");
+            else if (playing_[u]) g_link.message("DT Track", name_[u] + ": USB connection lost");
+            if (now)
+            {
+                name_[u] = unitName(list, u);
+                g_link.message("DT Track", "Connected: " + name_[u]);
+            }
+            playing_[u] = now;
+        }
+    }
+
+private:
+    bool others(int me) const
+    {
+        for (int u = 0; u < kMaxUnits; ++u)
+            if (u != me && playing_[u]) return true;
+        return false;
+    }
+    Ident playing_[kMaxUnits] = {};
+    std::string name_[kMaxUnits];
+};
 
 void run()
 {
@@ -387,12 +425,11 @@ void run()
                               alsa::kSeqTypeMidiGeneric | alsa::kSeqTypeApplication);
         if (port < 0) { api.close(h); h = nullptr; }
     }
-    if (h) g_link.opened(DTTRACK_VERSION, deviceText(device()));
+    if (h) g_link.opened(DTTRACK_VERSION, deviceNames());
 
     sysex::Assembler<65536> assembler;
     Reassembler reassembler;
-    State lastState = state();
-    Device lastDevice = device();
+    Announcer announcer;
     while (!g_quit.load(std::memory_order_acquire))
     {
         const double now = nowSec();
@@ -424,18 +461,7 @@ void run()
         }
         g_link.tick(now);
 
-        // The Digitakt came or went: say so on the MPC's screen.
-        const State st = state();
-        const Device dev = device();
-        if (st != lastState || dev != lastDevice)
-        {
-            if (st == kStreaming && (lastState != kStreaming || dev != lastDevice))
-                g_link.message("DT Track", std::string("Connected: ") + deviceText(dev));
-            else if (lastState == kStreaming && st != kStreaming)
-                g_link.message("DT Track", "USB connection lost");
-            lastState = st;
-            lastDevice = dev;
-        }
+        announcer.step();
 
         std::deque<std::string> out;
         {

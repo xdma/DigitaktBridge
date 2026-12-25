@@ -315,7 +315,7 @@ public:
     {
         // The text lines say what is true now, whatever value a saved state or the host put
         // there (the value only tells the MPC to ask again).
-        const dtb::Device dev = dtb::device();
+        const dtb::Device dev = device();
         if (index == kStatus)
         {
             out = dtb::status::text(statusNow(playedMask(), currentMidiTrack(), dev), dev);
@@ -379,9 +379,11 @@ public:
         // template's sources it was loaded with would double that track for a moment.
         const bool pending = pendingSource_.load(std::memory_order_relaxed) >= 0;
         const uint32_t mask = pending ? 0u : dtb::sources::sanitize(pads);
-        const dtb::Device dev = dtb::device();         // the screen: the model last found
-        const dtb::Device ccDev = dtb::liveDevice();   // CC numbers: only for the unit found now
-        const int channel = midiTrackFor(mask, getInt(kMidi), dev);
+        stepUnit();
+        const int unit = unit_.load(std::memory_order_relaxed);
+        const dtb::Device dev = device();                                 // the screen: also while its unit is not there
+        const dtb::Device ccDev = unit >= 0 ? dev : dtb::kNoDevice;       // CC numbers: only for a unit that is there
+        const int channel = unit >= 0 ? midiTrackFor(mask, getInt(kMidi), dev) : -1;
 
         if (slot_)
         {
@@ -553,7 +555,7 @@ public:
         if (getBool(kInvert)) targetGain = -targetGain;
 #endif
         (void) outs;
-        reader_.process(slot_, mask, outL, outR, n, get(kExtra), &gain_, targetGain);
+        reader_.process(unit, slot_, mask, outL, outR, n, get(kExtra), &gain_, targetGain);
 
         // REC (recorder.h). Nothing armed and no take: two switches read, an edge check, nothing shared
         // written. Everything else happens off this thread.
@@ -662,7 +664,8 @@ private:
             return {kBuildNoScript, 0};
         }
         const uint32_t others = slot_ ? slot_->othersMask.load(std::memory_order_relaxed) : 0;
-        return dtb::status::compute((int) dtb::state(), dtb::midi::state() == dtb::midi::kConnected, midiTrack, mask, others, dev);
+        const int unit = unit_.load(std::memory_order_relaxed);
+        return dtb::status::compute((int) (unit >= 0 ? dtb::state(unit) : dtb::bridgeState()), dtb::midi::state() == dtb::midi::kConnected, midiTrack, mask, others, dev);
     }
 
     // The Digitakt track MIDI goes to (-1: none). Not past this Digitakt's audio tracks: on a first
@@ -772,7 +775,31 @@ private:
         return m;
     }
     uint32_t playedMask() const { return dtb::sources::sanitize(currentMask()); }
-    int currentMidiTrack() const { return midiTrackFor(playedMask(), getInt(kMidi), dtb::device()); }
+    int currentMidiTrack() const
+    {
+        return unit_.load(std::memory_order_relaxed) >= 0 ? midiTrackFor(playedMask(), getInt(kMidi), device()) : -1;
+    }
+
+    // The unit this instance plays (units.h). Looked up again only when a device came or went, or some instance
+    // chose another one. A new instance takes the first device and remembers it: it never moves by itself.
+    void stepUnit()
+    {
+        const uint32_t epoch = dtb::unitsEpoch();
+        if (epoch == unitEpoch_) return;
+        unitEpoch_ = epoch;   // (a change from here on is seen next block)
+        const int u = dtb::placeFor(slot_, want());
+        if (u >= 0) dtb::setFirstWant(slot_, dtb::units().ident[u]);
+        unit_.store(u, std::memory_order_relaxed);
+        if (slot_) slot_->unit.store(u, std::memory_order_relaxed);
+    }
+    dtb::Ident want() const { return slot_ ? slot_->want.load(std::memory_order_acquire) : 0; }
+    // The model of the unit this instance plays or waits for (kNoDevice: none seen yet).
+    dtb::Device device() const
+    {
+        if (const dtb::Ident w = want()) return dtb::identDevice(w);
+        const int u = unit_.load(std::memory_order_relaxed);
+        return u >= 0 ? dtb::identDevice(dtb::units().ident[u]) : dtb::kNoDevice;
+    }
 
     // Set the toggles to `m`: offs first, then ons (an on re-enters parameterChanged).
     void applyMask(uint32_t m)
@@ -803,6 +830,8 @@ private:
     }
 
     dtb::InstanceStats* slot_ = nullptr;
+    std::atomic<int> unit_{-1};         // the place of its unit now (bridge.h), -1: not there
+    uint32_t unitEpoch_ = 0;            // dtb::unitsEpoch() when it was looked up
     dtb::midi::Port* midi_ = nullptr;   // nullptr: all MIDI ports taken (32 instances)
     dtb::NoteRouter notes_;
     dtb::cc::Sender sender_;

@@ -22,17 +22,102 @@ const char* sourceName(int s)
     return (s >= 0 && s < kNumSources) ? kNames[s] : "?";
 }
 
-Timeline& timeline()
-{
-    static Timeline t;
-    return t;
-}
-
 double nowSeconds()
 {
     timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+
+// ---- instances and places ----
+
+namespace {
+InstanceStats g_slots[kMaxInstances];
+std::atomic<uint64_t> g_idents[kMaxUnits];   // the unit at each place (0: none)
+std::atomic<uint32_t> g_epoch{1};
+Timeline g_timelines[kMaxUnits];
+
+bool isPlace(int u) { return u >= 0 && u < kMaxUnits; }
+void newEpoch() { g_epoch.fetch_add(1, std::memory_order_acq_rel); }
+
+// A free slot, cleared (UI thread, under the life lock). nullptr: all taken.
+InstanceStats* takeSlot()
+{
+    for (InstanceStats& s : g_slots)
+        if (!s.used.load())
+        {
+            s.targetFrames = 0;   // (sharedTarget() must not see the last owner's latency)
+            s.lagFrames = 0;
+            s.ratio = 0;
+            s.resyncs = 0;
+            s.underruns = 0;
+            s.blocks = 0;
+            s.want.store(0);
+            s.unit.store(-1);
+            s.used.store(1);
+            return &s;
+        }
+    return nullptr;
+}
+
+void freeSlot(InstanceStats* slot)
+{
+    if (!slot) return;
+    slot->sourceMask.store(0);
+    slot->othersMask.store(0);
+    slot->want.store(0);
+    slot->unit.store(-1);
+    slot->used.store(0);
+    newEpoch();   // (a unit it held exactly may be free for another now)
+}
+} // namespace
+
+UnitList units()
+{
+    UnitList l;
+    for (int u = 0; u < kMaxUnits; ++u) l.ident[u] = g_idents[u].load(std::memory_order_acquire);
+    return l;
+}
+
+uint32_t unitsEpoch() { return g_epoch.load(std::memory_order_acquire); }
+
+void setWant(InstanceStats* slot, Ident want)
+{
+    if (slot && slot->want.exchange(want, std::memory_order_acq_rel) != want) newEpoch();
+}
+
+void setFirstWant(InstanceStats* slot, Ident want)
+{
+    uint64_t none = 0;
+    if (slot && slot->want.compare_exchange_strong(none, want, std::memory_order_acq_rel)) newEpoch();
+}
+
+int placeFor(const InstanceStats* slot, Ident want)
+{
+    Ident wants[kMaxInstances + 1];
+    int places[kMaxInstances + 1];
+    int n = 0;
+    wants[n++] = want;
+    for (const InstanceStats& s : g_slots)
+        if (&s != slot && s.used.load(std::memory_order_relaxed))
+            if (const Ident w = s.want.load(std::memory_order_acquire)) wants[n++] = w;
+    resolve(wants, n, units(), places);
+    return places[0];
+}
+
+Timeline& timeline(int u) { return g_timelines[u]; }
+
+double sharedTarget(double own)
+{
+    double t = own;
+    for (InstanceStats& s : g_slots)
+        if (s.used.load(std::memory_order_relaxed))
+        {
+            const double v = s.targetFrames.load(std::memory_order_relaxed);
+            if (v > t) t = v;
+        }
+    return t;
 }
 
 } // namespace dtb
@@ -41,18 +126,25 @@ double nowSeconds()
 
 // Desktop builds (host simulator): no Overbridge, the plugin outputs silence.
 namespace dtb {
-namespace { float g_silence[kRingFrames * kChannels]; InstanceStats g_slot; std::atomic<State> g_testState{kStopped}; std::atomic<Device> g_testDevice{kDigitakt2}; }
-InstanceStats* acquire() { return &g_slot; }
-void release(InstanceStats*) {}
+namespace {
+float g_silence[kRingFrames * kChannels];
+std::atomic<State> g_testState{kStopped};
+InstanceStats* g_lastSlot = nullptr;
+const bool g_testInit = (g_idents[0].store(makeIdent(kDigitakt2, "stub")), true);
+} // namespace
+InstanceStats* acquire() { return g_lastSlot = takeSlot(); }
+void release(InstanceStats* slot) { freeSlot(slot); }
 void testSetState(State s) { g_testState.store(s); }
-void testSetDevice(Device d) { g_testDevice.store(d); }
-Device device() { return g_testDevice.load(); }
-Device liveDevice() { return g_testDevice.load(); }
-State state() { return g_testState.load(); }
-const float* ring() { return g_silence; }
-uint64_t written() { return 0; }
-bool model(Model&) { return false; }
-double sharedTarget(double own) { return own; }
+void testSetUnit(int u, Ident ident) { g_idents[u].store(ident); newEpoch(); }
+void testSetDevice(Device d) { testSetUnit(0, makeIdent(d, "stub")); }
+InstanceStats* testLastSlot() { return g_lastSlot; }
+State bridgeState() { return g_testState.load() == kStopped ? kStopped : kSearching; }
+State state(int u) { return isPlace(u) && g_idents[u].load() ? g_testState.load() : kSearching; }
+bool refused(int) { return false; }
+uint32_t usbAddress(int u) { return isPlace(u) ? (uint32_t) (1 << 8 | (u + 1)) : 0; }
+const float* ring(int u) { return isPlace(u) ? g_silence : nullptr; }
+uint64_t written(int) { return 0; }
+bool model(int, Model&) { return false; }
 } // namespace dtb
 
 #else
@@ -70,6 +162,7 @@ double sharedTarget(double own) { return own; }
 #include "dn2_desc.h"
 #include "ar2_desc.h"
 #include "usb_dl.h"
+#include "usb_scan.h"
 
 // ---- Pieces of Overwitch (overwitch.c / libsamplerate) the engine links to ----
 
@@ -96,61 +189,90 @@ const char* src_strerror(int) { return "libsamplerate not linked"; }
 namespace dtb {
 namespace {
 
-constexpr int kMaxSlots = 32;
-constexpr int kEnginePriority = 14;          // engine thread runs at +1 = 15: below the MPC audio
+constexpr int kEnginePriority = 14;          // engine threads run at +1 = 15: below the MPC audio
                                              // threads (RR 20), above its MIDI threads (RR 10)
+constexpr double kRetrySeconds = 2.0;        // after a failed start
+constexpr double kRefusedRetrySeconds = 10.0;   // ... while other units play: starts cost USB time
 const char* kStatusPath = DTB_STATUS_PATH;   // per plugin, from plugin_id.h
 
 std::mutex g_life;             // UI-thread lifetime only
 int g_refs = 0;
 std::thread g_manager;
 std::atomic<bool> g_run{false};
+std::atomic<int> g_state{kStopped};     // the manager itself
+char g_error[256] = "";                 // (manager thread)
 
-float* g_ring = nullptr;       // allocated once, never freed (readers may still look at it)
-std::atomic<uint64_t> g_written{0};
-std::atomic<int> g_state{kStopped};
-std::atomic<int> g_device{kNoDevice};   // the Digitakt last found
-std::atomic<int> g_live{kNoDevice};     // the Digitakt found now: cleared while searching
-int g_outputs = kChannels;              // the running engine's channels per frame (set before it starts)
-InstanceStats g_slots[kMaxSlots];
-char g_error[256] = "";
+// Overwitch's descriptions of the devices DT Track plays, by product id (usb_scan.h).
+const ow_device_desc* descForPid(int pid)
+{
+    for (const ow_device_desc* d : {&DT2_DESC, &DT1_DESC, &DN2_DESC, &AR2_DESC})
+        if (d->pid == pid) return d;
+    return nullptr;
+}
 
-// Write-position model, published with a sequence lock (writer never waits).
-std::atomic<uint32_t> g_seq{0};
-std::atomic<double> g_mTime{0}, g_mFrames{0}, g_mRate{0};
-
-// DLL state, writer thread only.
+// DLL state, the unit's USB thread only.
 struct Dll
 {
     bool init = false;
     double t = 0, frames = 0, rate = 0, b = 0, c = 0, period = 0;
-} g_dll;
+};
 
-void publishModel(double t, double frames, double rate)
+// One device, at its place (its identity is g_idents[place]).
+struct Unit
 {
-    g_seq.fetch_add(1, std::memory_order_acq_rel);   // odd: writing
-    g_mTime.store(t, std::memory_order_relaxed);
-    g_mFrames.store(frames, std::memory_order_relaxed);
-    g_mRate.store(rate, std::memory_order_relaxed);
-    g_seq.fetch_add(1, std::memory_order_release);   // even: done
-}
+    // Any thread.
+    std::atomic<int> state{kSearching};
+    std::atomic<bool> refused{false};
+    std::atomic<uint32_t> usb{0};
+    std::atomic<float*> ring{nullptr};   // allocated with the place's first unit, never freed (readers may still look at it)
+    std::atomic<uint64_t> written{0};
+    // Write-position model, published with a sequence lock (the writer never waits).
+    std::atomic<uint32_t> seq{0};
+    std::atomic<double> mTime{0}, mFrames{0}, mRate{0};
 
-void resetModel()
-{
-    g_dll = Dll();
-    publishModel(0, 0, 0);
-}
+    // The engine's USB thread.
+    Dll dll;
+    int outputs = kChannels;             // channels per frame (set before the engine starts)
 
-// Called by the engine's USB thread for every delivery.
+    // The manager thread.
+    UsbUnit where;
+    const ow_device_desc* desc = nullptr;
+    ow_engine* engine = nullptr;
+    ow_context ctx{};                    // the engine keeps a pointer to it
+    char error[256] = "";
+    int missed = 0;                      // scans in a row that did not see it
+    double retryAt = 0;
+    double lastT = 0;
+    uint64_t lastW = 0;
+
+    void publishModel(double t, double frames, double rate)
+    {
+        seq.fetch_add(1, std::memory_order_acq_rel);   // odd: writing
+        mTime.store(t, std::memory_order_relaxed);
+        mFrames.store(frames, std::memory_order_relaxed);
+        mRate.store(rate, std::memory_order_relaxed);
+        seq.fetch_add(1, std::memory_order_release);   // even: done
+    }
+    void resetModel()
+    {
+        dll = Dll();
+        publishModel(0, 0, 0);
+    }
+};
+Unit g_units[kMaxUnits];
+
+// Called by a unit's USB thread for every delivery. The engine hands back the context's buffer pointer: the Unit.
 size_t writeSpace(void*) { return (size_t) 1 << 30; }
 size_t readSpace(void*) { return 0; }
 
-size_t writeFrames(void*, const char* buf, size_t size)
+size_t writeFrames(void* buffer, const char* buf, size_t size)
 {
-    const int outputs = g_outputs;
+    Unit& unit = *(Unit*) buffer;
+    float* ring = unit.ring.load(std::memory_order_relaxed);
+    const int outputs = unit.outputs;
     const size_t frames = size / (outputs * sizeof(float));
     const float* src = (const float*) buf;
-    uint64_t w = g_written.load(std::memory_order_relaxed);
+    uint64_t w = unit.written.load(std::memory_order_relaxed);
     if (outputs == kChannels)
     {
         size_t done = 0;
@@ -159,19 +281,19 @@ size_t writeFrames(void*, const char* buf, size_t size)
             size_t pos = (size_t) (w % kRingFrames);
             size_t n = frames - done;
             if (n > (size_t) kRingFrames - pos) n = kRingFrames - pos;
-            memcpy(g_ring + pos * kChannels, src + done * kChannels, n * kChannels * sizeof(float));
+            memcpy(ring + pos * kChannels, src + done * kChannels, n * kChannels * sizeof(float));
             done += n;
             w += n;
         }
     }
     else   // a Digitakt (1) or a Rytm MKII (the same 12 channels): into the Digitakt II's layout, frame by frame (device.h)
         for (size_t i = 0; i < frames; ++i, ++w)
-            dt1::toCanonical(src + i * outputs, g_ring + (size_t) (w % kRingFrames) * kChannels);
-    g_written.store(w, std::memory_order_release);
+            dt1::toCanonical(src + i * outputs, ring + (size_t) (w % kRingFrames) * kChannels);
+    unit.written.store(w, std::memory_order_release);
 
     // Delay-locked loop on (time, frames written). Bandwidth ~0.5 Hz.
     const double t = nowSeconds();
-    Dll& d = g_dll;
+    Dll& d = unit.dll;
     if (!d.init)
     {
         d.init = true;
@@ -191,64 +313,68 @@ size_t writeFrames(void*, const char* buf, size_t size)
         d.rate += d.c * e / d.period;
         d.t = t;
     }
-    publishModel(d.t, d.frames, d.rate);
-    g_state.store(kStreaming, std::memory_order_relaxed);
+    unit.publishModel(d.t, d.frames, d.rate);
+    unit.state.store(kStreaming, std::memory_order_relaxed);
     return size;
 }
 
-bool sleepWhileRunning(double seconds)
-{
-    for (int i = 0; i < (int) (seconds * 20) && g_run.load(); ++i) usleep(50000);
-    return g_run.load();
-}
-
-// For each instance, the pairs the other live instances play (its status line warns about doubles).
+// For each instance, the pairs the other live instances on its unit play (its status line warns about doubles).
 // Live: it processed since the last walk (a muted or stopped track's instance does not count).
 void publishOthers()
 {
-    static uint32_t lastBlocks[kMaxSlots];
-    uint32_t live[kMaxSlots];
-    for (int i = 0; i < kMaxSlots; ++i)
+    static uint32_t lastBlocks[kMaxInstances];
+    uint32_t live[kMaxInstances];
+    int unit[kMaxInstances];
+    for (int i = 0; i < kMaxInstances; ++i)
     {
         InstanceStats& s = g_slots[i];
         const uint32_t b = s.blocks.load(std::memory_order_relaxed);
+        unit[i] = s.unit.load(std::memory_order_relaxed);
         live[i] = s.used.load() && b != lastBlocks[i] ? s.sourceMask.load(std::memory_order_relaxed) : 0;
         lastBlocks[i] = b;
     }
-    for (int i = 0; i < kMaxSlots; ++i)
+    for (int i = 0; i < kMaxInstances; ++i)
     {
         uint32_t others = 0;
-        for (int j = 0; j < kMaxSlots; ++j)
-            if (j != i) others |= live[j];
+        for (int j = 0; j < kMaxInstances; ++j)
+            if (j != i && unit[j] == unit[i]) others |= live[j];
         g_slots[i].othersMask.store(others, std::memory_order_relaxed);
     }
 }
 
-void writeStatus(double& lastT, uint64_t& lastW)
+void writeStatus()
 {
     publishOthers();
-    const double t = nowSeconds();
-    const uint64_t w = g_written.load(std::memory_order_acquire);
-    const double measured = (lastT > 0 && t > lastT) ? (double) (w - lastW) / (t - lastT) : 0;
-    lastT = t;
-    lastW = w;
-    Model m;
-    model(m);
-
     char tmp[64];
     snprintf(tmp, sizeof tmp, "%s.tmp", kStatusPath);
     FILE* f = fopen(tmp, "w");
     if (!f) return;
     static const char* kStates[] = {"stopped", "searching", "starting", "streaming", "error"};
-    fprintf(f, "state %s\ndevice %s\nerror %s\nwritten %llu\nrate_measured %.1f\nrate_model %.3f\n",
-            kStates[g_state.load()], g_device.load() == kNoDevice ? "none" : deviceName(device()), g_error, (unsigned long long) w, measured, m.rate);
-    for (int i = 0; i < kMaxSlots; ++i)
+    const UnitList list = units();
+    fprintf(f, "manager %s\ndevices %d\nerror %s\n", kStates[g_state.load()], list.count(), g_error);
+    for (int i = 0; i < kMaxUnits; ++i)
+    {
+        Unit& u = g_units[i];
+        if (!list.ident[i]) continue;
+        const double t = nowSeconds();
+        const uint64_t w = u.written.load(std::memory_order_acquire);
+        const double measured = u.lastT > 0 && t > u.lastT ? (double) (w - u.lastW) / (t - u.lastT) : 0;
+        u.lastT = t;
+        u.lastW = w;
+        Model m;
+        model(i, m);
+        fprintf(f, "unit %d device %s\nunit %d usb %d:%d port %s\nunit %d state %s\nunit %d error %s\n"
+                   "unit %d written %llu rate_measured %.1f rate_model %.3f\n",
+                i, unitName(list, i).c_str(), i, u.where.bus, u.where.address, u.where.path.c_str(), i,
+                kStates[u.state.load()], i, u.error, i, (unsigned long long) w, measured, m.rate);
+    }
+    for (int i = 0; i < kMaxInstances; ++i)
     {
         InstanceStats& s = g_slots[i];
         if (!s.used.load()) continue;
-        fprintf(f, "inst %d sources 0x%06x lag %.1f target %.1f ratio %.6f resyncs %u underruns %u blocks %u "
+        fprintf(f, "inst %d unit %d sources 0x%06x lag %.1f target %.1f ratio %.6f resyncs %u underruns %u blocks %u "
                    "block_frames %d samplePos %.0f host_nanos %.0f host_flags 0x%x call_time %.6f\n",
-                i, (unsigned) s.sourceMask.load(), s.lagFrames.load(), s.targetFrames.load(), s.ratio.load(),
+                i, s.unit.load(), (unsigned) s.sourceMask.load(), s.lagFrames.load(), s.targetFrames.load(), s.ratio.load(),
                 s.resyncs.load(), s.underruns.load(), s.blocks.load(), s.blockFrames.load(), s.samplePos.load(),
                 s.hostNanos.load(), s.hostFlags.load(), s.callTime.load());
     }
@@ -256,145 +382,202 @@ void writeStatus(double& lastT, uint64_t& lastW)
     rename(tmp, kStatusPath);
 }
 
-// The devices DT Track plays (device.h).
-struct Known { const ow_device_desc* desc; Device device; };
-const Known kKnown[] = {{&DT2_DESC, kDigitakt2}, {&DT1_DESC, kDigitakt1}, {&DN2_DESC, kDigitone2}, {&AR2_DESC, kRytm2}};
+// ---- the manager thread: which units are there, an engine on each ----
 
-// The first of them in Overbridge mode on USB.
-bool findDevice(uint8_t& bus, uint8_t& address, const Known*& known)
+bool othersStream(int me)
 {
-    libusb_context* ctx = nullptr;
-    if (libusb_init(&ctx)) return false;
-    libusb_device** list = nullptr;
-    ssize_t n = libusb_get_device_list(ctx, &list);
-    bool found = false;
-    for (ssize_t i = 0; i < n && !found; i++)
+    for (int i = 0; i < kMaxUnits; ++i)
+        if (i != me && g_units[i].engine && g_units[i].state.load() == kStreaming) return true;
+    return false;
+}
+
+// The unit gave no stream. With others playing the likely reason is the USB bus: say so, and try again seldom.
+void failed(int i)
+{
+    Unit& u = g_units[i];
+    const bool refusedNow = othersStream(i);
+    u.refused.store(refusedNow);
+    u.state.store(kError);
+    u.retryAt = nowSeconds() + (refusedNow ? kRefusedRetrySeconds : kRetrySeconds);
+}
+
+void stopUnit(int i)
+{
+    Unit& u = g_units[i];
+    if (!u.engine) return;
+    ow_engine_stop(u.engine);
+    ow_engine_wait(u.engine);
+    ow_engine_destroy(u.engine);
+    u.engine = nullptr;
+    u.resetModel();
+    u.state.store(kSearching);
+}
+
+void startUnit(int i)
+{
+    Unit& u = g_units[i];
+    if (!u.refused.load()) u.state.store(kStarting);   // (a refused one keeps saying so while it tries)
+    u.outputs = (int) u.desc->outputs;                 // (the engine thread starts after this)
+    ow_device* dev = (ow_device*) calloc(1, sizeof(ow_device));   // the engine frees it
+    dev->desc = *u.desc;
+    dev->vid = 0x1935;
+    dev->pid = u.desc->pid;
+    dev->bus = (uint8_t) u.where.bus;
+    dev->address = (uint8_t) u.where.address;
+
+    ow_engine* engine = nullptr;
+    ow_err_t err = ow_engine_init_from_device(&engine, dev, kBlocksPerTransfer, OW_DEFAULT_XFR_TIMEOUT);
+    if (err)
     {
-        libusb_device_descriptor dd;
-        if (libusb_get_device_descriptor(list[i], &dd)) continue;
-        if (dd.idVendor != 0x1935) continue;
-        for (const Known& k : kKnown)
-        {
-            if (dd.idProduct != k.desc->pid) continue;
-            known = &k;
-            bus = libusb_get_bus_number(list[i]);
-            address = libusb_get_device_address(list[i]);
-            found = true;
-        }
+        snprintf(u.error, sizeof u.error, "engine init: %s", ow_get_err_str(err));
+        failed(i);
+        return;
     }
-    if (n >= 0) libusb_free_device_list(list, 1);
-    libusb_exit(ctx);
-    return found;
+
+    memset(&u.ctx, 0, sizeof u.ctx);
+    u.ctx.write_space = writeSpace;
+    u.ctx.write = writeFrames;
+    u.ctx.read_space = readSpace;
+    u.ctx.o2h_audio = &u;   // (handed to writeFrames; the engine itself never looks into it)
+    u.ctx.options = OW_ENGINE_OPTION_O2H_AUDIO;
+    u.ctx.set_rt_priority = ow_set_thread_rt_priority;
+    u.ctx.priority = kEnginePriority;
+
+    u.resetModel();
+    timeline(i).invalidate();
+    err = ow_engine_start(engine, &u.ctx);
+    if (err)
+    {
+        snprintf(u.error, sizeof u.error, "engine start: %s", ow_get_err_str(err));
+        ow_engine_destroy(engine);
+        failed(i);
+        return;
+    }
+    u.engine = engine;
+    u.error[0] = 0;
+}
+
+// An engine that runs, or one that has stopped by itself.
+void watchUnit(int i)
+{
+    Unit& u = g_units[i];
+    const bool streamed = u.state.load() == kStreaming;
+    const int status = (int) ow_engine_get_status(u.engine);
+    if (status > OW_ENGINE_STATUS_STOP)
+    {
+        if (streamed) u.refused.store(false);
+        return;
+    }
+    snprintf(u.error, sizeof u.error, "stream stopped (status %d), reconnecting", status);
+    stopUnit(i);
+    if (streamed) u.retryAt = nowSeconds() + 1.0;
+    else failed(i);
+}
+
+void removeUnit(int i)
+{
+    stopUnit(i);
+    g_idents[i].store(0, std::memory_order_release);
+    g_units[i].usb.store(0);
+    g_units[i].refused.store(false);
+    g_units[i].state.store(kSearching);
+}
+
+// Bring the places in line with what is on USB now.
+void syncUnits()
+{
+    std::vector<UsbUnit> found = scanUsb();
+    for (UsbUnit& f : found)
+    {
+        (void) f;
+#ifdef DTTRACK_TEST_AUDIO_ONLY
+        // Test builds only (build.py --define DTTRACK_TEST_AUDIO_ONLY=1): any device plays as a
+        // Digitone II (its own frames, its own layout), to see the audio-only screen and the no-MIDI
+        // path on the MPC without one.
+        f.device = kDigitone2;
+#endif
+#ifdef DTTRACK_TEST_RYTM
+        // Test builds only (--define DTTRACK_TEST_RYTM=1): any device plays as an Analog Rytm MKII, to see
+        // its screen, notes and CC numbers on the MPC without one.
+        f.device = kRytm2;
+#endif
+    }
+    const std::vector<Ident> ids = identify(found);
+    std::vector<bool> placed(found.size(), false);
+    bool changed = false;
+    for (int i = 0; i < kMaxUnits; ++i)
+    {
+        Unit& u = g_units[i];
+        const Ident ident = g_idents[i].load();
+        if (!ident) continue;
+        bool there = false, moved = false;
+        for (size_t k = 0; k < found.size(); ++k)
+        {
+            if (found[k].bus == u.where.bus && found[k].address == u.where.address && found[k].pid == u.where.pid)
+                there = placed[k] = true;
+            else
+                moved = moved || ids[k] == ident;   // (plugged in again: a new address)
+        }
+        u.missed = there ? 0 : u.missed + 1;
+        // One scan that misses a unit whose stream runs could be a bad read: look again first.
+        if (there || (!moved && u.engine && u.state.load() == kStreaming && u.missed < 2)) continue;
+        removeUnit(i);
+        changed = true;
+    }
+    for (size_t k = 0; k < found.size(); ++k)
+    {
+        if (placed[k]) continue;
+        const ow_device_desc* desc = descForPid(found[k].pid);
+        int free = -1;
+        bool taken = false;   // another unit has this serial and came first: tell them apart by the port
+        for (int i = kMaxUnits - 1; i >= 0; --i)
+        {
+            const Ident at = g_idents[i].load();
+            if (!at) free = i;
+            taken = taken || at == ids[k];
+        }
+        if (free < 0 || !desc) continue;
+        Unit& u = g_units[free];
+        if (!u.ring.load()) u.ring.store(new float[(size_t) kRingFrames * kChannels](), std::memory_order_release);
+        u.where = found[k];
+        u.desc = desc;
+        u.error[0] = 0;
+        u.missed = 0;
+        u.retryAt = 0;
+        u.lastT = 0;
+        u.usb.store((uint32_t) (found[k].bus << 8 | found[k].address));
+        g_idents[free].store(taken ? makeIdent(found[k].device, "port " + found[k].path) : ids[k], std::memory_order_release);
+        changed = true;
+    }
+    if (changed) newEpoch();
 }
 
 void managerMain()
 {
     pthread_setname_np(pthread_self(), "DTTrack mgr");
-    double lastT = 0;
-    uint64_t lastW = 0;
-
-    if (!usb_dl_load(g_error, sizeof g_error))
+    const bool usb = usb_dl_load(g_error, sizeof g_error);
+    g_state.store(usb ? kSearching : kError);
+    for (int tick = 0; g_run.load(); ++tick)
     {
-        g_state.store(kError);
-        while (g_run.load())
+        const bool second = tick % 10 == 0;
+        if (usb)
         {
-            writeStatus(lastT, lastW);
-            sleepWhileRunning(1.0);
+            if (second) syncUnits();
+            for (int i = 0; i < kMaxUnits && g_run.load(); ++i)
+            {
+                if (!g_idents[i].load()) continue;
+                if (g_units[i].engine) watchUnit(i);
+                else if (nowSeconds() >= g_units[i].retryAt) startUnit(i);
+            }
+            snprintf(g_error, sizeof g_error, "%s", units().count() ? "" : "no device found (USB CONFIG = Overbridge?)");
         }
-        return;
+        if (second) writeStatus();
+        usleep(100000);
     }
-
-    while (g_run.load())
-    {
-        g_state.store(kSearching);
-        uint8_t bus = 0, address = 0;
-        const Known* known = nullptr;
-        if (!findDevice(bus, address, known))
-        {
-            g_live.store(kNoDevice);
-            snprintf(g_error, sizeof g_error, "Digitakt / Digitone II / Rytm MKII not found (USB CONFIG = Overbridge?)");
-            writeStatus(lastT, lastW);
-            sleepWhileRunning(1.0);
-            continue;
-        }
-
-        const ow_device_desc* desc = known->desc;
-        g_device.store(known->device);
-#ifdef DTTRACK_TEST_AUDIO_ONLY
-        // Test builds only (build.py --define DTTRACK_TEST_AUDIO_ONLY=1): any Digitakt plays as a
-        // Digitone II (its own frames, its own layout), to see the audio-only screen and the no-MIDI
-        // path on the MPC without one.
-        g_device.store(kDigitone2);
-#endif
-#ifdef DTTRACK_TEST_RYTM
-        // Test builds only (--define DTTRACK_TEST_RYTM=1): any Digitakt plays as an Analog Rytm MKII, to see
-        // its screen, notes and CC numbers on the MPC without one (midi.cpp keeps the Digitakt's port).
-        g_device.store(kRytm2);
-#endif
-        g_live.store(g_device.load());
-        g_outputs = (int) desc->outputs;   // (the engine thread starts after this)
-        g_state.store(kStarting);
-        ow_device* dev = (ow_device*) calloc(1, sizeof(ow_device));   // the engine frees it
-        dev->desc = *desc;
-        dev->vid = 0x1935;
-        dev->pid = desc->pid;
-        dev->bus = bus;
-        dev->address = address;
-
-        ow_engine* engine = nullptr;
-        ow_err_t err = ow_engine_init_from_device(&engine, dev, kBlocksPerTransfer, OW_DEFAULT_XFR_TIMEOUT);
-        if (err)
-        {
-            snprintf(g_error, sizeof g_error, "engine init: %s", ow_get_err_str(err));
-            g_state.store(kError);
-            writeStatus(lastT, lastW);
-            sleepWhileRunning(2.0);
-            continue;
-        }
-
-        static ow_context ctx;   // the engine keeps a pointer to it
-        memset(&ctx, 0, sizeof ctx);
-        ctx.write_space = writeSpace;
-        ctx.write = writeFrames;
-        ctx.read_space = readSpace;
-        ctx.o2h_audio = g_ring;
-        ctx.options = OW_ENGINE_OPTION_O2H_AUDIO;
-        ctx.set_rt_priority = ow_set_thread_rt_priority;
-        ctx.priority = kEnginePriority;
-
-        resetModel();
-        err = ow_engine_start(engine, &ctx);
-        if (err)
-        {
-            snprintf(g_error, sizeof g_error, "engine start: %s", ow_get_err_str(err));
-            g_state.store(kError);
-            ow_engine_destroy(engine);
-            writeStatus(lastT, lastW);
-            sleepWhileRunning(2.0);
-            continue;
-        }
-        g_error[0] = 0;
-
-        int ticks = 0;
-        while (g_run.load() && ow_engine_get_status(engine) > OW_ENGINE_STATUS_STOP)
-        {
-            usleep(100000);
-            if (++ticks % 10 == 0) writeStatus(lastT, lastW);
-        }
-        if (g_run.load())
-            snprintf(g_error, sizeof g_error, "stream stopped (status %d), reconnecting",
-                     (int) ow_engine_get_status(engine));
-        g_live.store(kNoDevice);   // (the unit may be gone or swapped: found again before CCs go out)
-        ow_engine_stop(engine);
-        ow_engine_wait(engine);
-        ow_engine_destroy(engine);
-        resetModel();
-        g_state.store(kSearching);
-        writeStatus(lastT, lastW);
-        sleepWhileRunning(1.0);
-    }
+    for (int i = 0; i < kMaxUnits; ++i) removeUnit(i);
+    newEpoch();
     g_state.store(kStopped);
-    writeStatus(lastT, lastW);
+    writeStatus();
 }
 
 } // namespace
@@ -402,23 +585,7 @@ void managerMain()
 InstanceStats* acquire()
 {
     std::lock_guard<std::mutex> lock(g_life);
-    if (!g_ring) g_ring = new float[(size_t) kRingFrames * kChannels]();
-    InstanceStats* slot = nullptr;
-    for (InstanceStats& s : g_slots)
-    {
-        if (!s.used.load())
-        {
-            s.targetFrames = 0;   // (sharedTarget() must not see the last owner's latency)
-            s.lagFrames = 0;
-            s.ratio = 0;
-            s.used.store(1);
-            s.resyncs = 0;
-            s.underruns = 0;
-            s.blocks = 0;
-            slot = &s;
-            break;
-        }
-    }
+    InstanceStats* slot = takeSlot();
     if (g_refs++ == 0)
     {
         g_run.store(true);
@@ -430,12 +597,7 @@ InstanceStats* acquire()
 void release(InstanceStats* slot)
 {
     std::lock_guard<std::mutex> lock(g_life);
-    if (slot)
-    {
-        slot->sourceMask.store(0);
-        slot->othersMask.store(0);
-        slot->used.store(0);
-    }
+    freeSlot(slot);
     if (--g_refs == 0)
     {
         g_run.store(false);
@@ -443,35 +605,26 @@ void release(InstanceStats* slot)
     }
 }
 
-State state() { return (State) g_state.load(std::memory_order_relaxed); }
-Device device() { return (Device) g_device.load(std::memory_order_relaxed); }
-Device liveDevice() { return (Device) g_live.load(std::memory_order_relaxed); }
-const float* ring() { return g_ring; }
-uint64_t written() { return g_written.load(std::memory_order_acquire); }
+State bridgeState() { return (State) g_state.load(std::memory_order_relaxed); }
+State state(int u) { return isPlace(u) ? (State) g_units[u].state.load(std::memory_order_relaxed) : kSearching; }
+bool refused(int u) { return isPlace(u) && g_units[u].refused.load(std::memory_order_relaxed); }
+uint32_t usbAddress(int u) { return isPlace(u) ? g_units[u].usb.load(std::memory_order_acquire) : 0; }
+const float* ring(int u) { return isPlace(u) ? g_units[u].ring.load(std::memory_order_acquire) : nullptr; }
+uint64_t written(int u) { return isPlace(u) ? g_units[u].written.load(std::memory_order_acquire) : 0; }
 
-double sharedTarget(double own)
+bool model(int u, Model& out)
 {
-    double t = own;
-    for (InstanceStats& s : g_slots)
-        if (s.used.load(std::memory_order_relaxed))
-        {
-            const double v = s.targetFrames.load(std::memory_order_relaxed);
-            if (v > t) t = v;
-        }
-    return t;
-}
-
-bool model(Model& out)
-{
+    if (!isPlace(u)) return false;
+    const Unit& unit = g_units[u];
     for (int tries = 0; tries < 4; ++tries)
     {
-        uint32_t s0 = g_seq.load(std::memory_order_acquire);
+        uint32_t s0 = unit.seq.load(std::memory_order_acquire);
         if (s0 & 1) continue;
-        out.time = g_mTime.load(std::memory_order_relaxed);
-        out.frames = g_mFrames.load(std::memory_order_relaxed);
-        out.rate = g_mRate.load(std::memory_order_relaxed);
+        out.time = unit.mTime.load(std::memory_order_relaxed);
+        out.frames = unit.mFrames.load(std::memory_order_relaxed);
+        out.rate = unit.mRate.load(std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_acquire);
-        if (g_seq.load(std::memory_order_relaxed) == s0) return out.rate > 0;
+        if (unit.seq.load(std::memory_order_relaxed) == s0) return out.rate > 0;
     }
     return false;
 }
