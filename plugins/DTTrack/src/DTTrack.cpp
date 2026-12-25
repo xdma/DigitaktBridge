@@ -596,7 +596,7 @@ public:
                 recSlot_->gain.store(std::fabs(targetGain), std::memory_order_relaxed);
                 recSlot_->midiTrack.store(channel, std::memory_order_relaxed);
             }
-            dtb::rec::onBlock(recSlot_, ctx.transport.valid && ctx.transport.playing, reader_.lastPosValid(),
+            dtb::rec::onBlock(recSlot_, reader_.unit(), ctx.transport.valid && ctx.transport.playing, reader_.lastPosValid(),
                               reader_.lastPos(), n);
         }
         const int internal = getInt(kRecInt);

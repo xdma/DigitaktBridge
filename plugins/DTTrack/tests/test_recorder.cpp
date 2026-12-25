@@ -22,22 +22,25 @@
 static int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++g_fail; } } while (0)
 
-// ---- the fake bridge ----
+// ---- the fake bridge: two units, each with its own ring and frame numbers ----
 namespace {
-std::vector<float> g_ring((size_t) dtb::kRingFrames * dtb::kChannels, 0.0f);
-std::atomic<uint64_t> g_written{0};
-std::atomic<bool> g_streaming{true};
+std::vector<float> g_rings[2] = {std::vector<float>((size_t) dtb::kRingFrames * dtb::kChannels, 0.0f),
+                                 std::vector<float>((size_t) dtb::kRingFrames * dtb::kChannels, 0.0f)};
+std::atomic<uint64_t> g_writtens[2] = {{0}, {0}};
+std::atomic<bool> g_streamings[2] = {{true}, {false}};
+std::atomic<uint64_t>& g_written = g_writtens[0];
+std::atomic<bool>& g_streaming = g_streamings[0];
 }
 namespace dtb {
-State state(int) { return g_streaming.load() ? kStreaming : kSearching; }
-UnitList units() { UnitList l; l.ident[0] = makeIdent(kDigitakt2, "a"); return l; }
-const float* ring(int) { return g_ring.data(); }
-uint64_t written(int) { return g_written.load(); }
+State state(int u) { return u >= 0 && u < 2 && g_streamings[u].load() ? kStreaming : kSearching; }
+UnitList units() { UnitList l; l.ident[0] = makeIdent(kDigitakt2, "a"); l.ident[1] = makeIdent(kRytm2, "b"); return l; }
+const float* ring(int u) { return g_rings[u].data(); }
+uint64_t written(int u) { return g_writtens[u].load(); }
 }
 namespace dtb::midi {
-bool sampleName(int, int track, char* out, int cap, uint32_t*)
+bool sampleName(int u, int track, char* out, int cap, uint32_t*)
 {
-    if (track != 0 || !out) return false;
+    if (u != 0 || track != 0 || !out) return false;
     std::snprintf(out, (size_t) cap, "Kick/Hard");
     return true;
 }
@@ -48,18 +51,19 @@ namespace {
 // Pair p's L and R at stream frame f: distinct per pair and frame, small enough to sum.
 float value(int p, uint64_t f) { return (float) ((f % 1000) + 1) / 1000.0f * 0.1f * (float) (p + 1) / 8.0f; }
 
-// Write frames [from, to) into the ring and publish them.
-void produce(uint64_t from, uint64_t to)
+// Write frames [from, to) into unit u's ring and publish them.
+void produce(uint64_t from, uint64_t to, int u = 0)
 {
     for (uint64_t f = from; f < to; ++f)
     {
-        float* fr = &g_ring[(size_t) (f & (dtb::kRingFrames - 1)) * dtb::kChannels];
+        float* fr = &g_rings[u][(size_t) (f & (dtb::kRingFrames - 1)) * dtb::kChannels];
         for (int p = 0; p < dtb::kNumSources; ++p) { fr[2 * p] = value(p, f); fr[2 * p + 1] = -value(p, f); }
     }
-    g_written.store(to);
+    g_writtens[u].store(to);
 }
 
 std::vector<dtb::rec::Slot*> g_playing;   // the instances whose blocks run while the stream does
+std::vector<dtb::rec::Slot*> g_playing1;  // ... on unit 1
 
 // Run the stream from g_written to `to`, 512 frames every ~2 ms (4x real time); after each delivery the
 // playing instances run a block that reads the 512 stream frames just delivered (470 host frames), so
@@ -70,7 +74,13 @@ void streamTo(uint64_t to)
     {
         const uint64_t w = g_written.load();
         produce(w, std::min<uint64_t>(to, w + 512));
-        for (dtb::rec::Slot* s : g_playing) dtb::rec::onBlock(s, true, true, (double) (g_written.load() - 512), 470);
+        for (dtb::rec::Slot* s : g_playing) dtb::rec::onBlock(s, 0, true, true, (double) (g_written.load() - 512), 470);
+        if (g_streamings[1].load())   // unit 1's clock runs faster: 513 frames for unit 0's 512
+        {
+            const uint64_t w1 = g_writtens[1].load();
+            produce(w1, w1 + 513, 1);
+            for (dtb::rec::Slot* s : g_playing1) dtb::rec::onBlock(s, 1, true, true, (double) (w1 + 513 - 512), 470);
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
 }
@@ -137,7 +147,7 @@ std::vector<float> readWav(const std::string& path)
 }
 
 // One block of an instance: playing or not at stream position pos.
-void block(dtb::rec::Slot* s, bool playing, double pos) { dtb::rec::onBlock(s, playing, true, pos, 512); }
+void block(dtb::rec::Slot* s, bool playing, double pos, int unit = 0) { dtb::rec::onBlock(s, unit, playing, true, pos, 512); }
 
 void arm(dtb::rec::Slot* s, uint32_t mask, int midiTrack = -1)
 {
@@ -308,7 +318,7 @@ int main()
     {
         const uint64_t rp = testReadPos();
         Slot* q = join();
-        for (int i = 0; i < 10; ++i) onBlock(q, false, true, (double) (1000 + 512 * i), 470);
+        for (int i = 0; i < 10; ++i) onBlock(q, 0, false, true, (double) (1000 + 512 * i), 470);
         CHECK(testReadPos() == rp);
         CHECK(!takeActive());
         leave(q);
@@ -372,6 +382,135 @@ int main()
         testFifoFrames(0);
         clearRoot();
     }
+
+    // ---- two devices in one take ----
+    Slot* c = join();
+    arm(a, 1u << 4);
+    arm(b, 1u << 1, 0);
+    arm(c, 1u << 3, 2);
+    auto frames = [](const std::string& path) { return readWav(path).size() / 2; };
+    auto wait = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    // Unit 1's block that starts at its last delivery.
+    auto at1 = [] { return g_writtens[1].load() - 512; };
+    g_streamings[1].store(true);
+    produce(900000, 903000, 1);
+    block(c, false, (double) at1(), 1);
+    {
+        // Both from one Play to one Stop: each file cut from its own device's frames, named after it.
+        const uint64_t s0 = g_written.load() - 512, s1 = at1();
+        block(a, true, (double) s0); block(b, true, (double) s0); block(c, true, (double) s1, 1);
+        CHECK(waitLine("REC 0:"));
+        CHECK(lineText().rfind("REC 0:00 x3", 0) == 0);
+        g_playing = {a, b};
+        g_playing1 = {c};
+        streamTo(s0 + 51200);
+        g_playing.clear();
+        g_playing1.clear();
+        const uint64_t e1 = g_writtens[1].load();   // (like unit 0: the end of what was played)
+        block(a, false, (double) (s0 + 51200)); block(b, false, (double) (s0 + 51200)); block(c, false, (double) e1, 1);
+        CHECK(waitLine("Saved 3 files"));
+        const std::string take = takeFolder();
+        const auto files = list(take);
+        CHECK(files.size() == 3 && files[0] == "AR T03 RS_CP.wav" && files[1] == "DT2 T01 Kick_Hard.wav" && files[2] == "DT2 T04.wav");
+        const auto t4 = readWav(take + "/DT2 T04.wav"), r3 = readWav(take + "/AR T03 RS_CP.wav");
+        CHECK(t4.size() == 2 * 51200);
+        CHECK(r3.size() == 2 * (e1 - s1) && e1 - s1 > 51200);   // its own clock's frames
+        bool ok4 = t4.size() == 2 * 51200, ok3 = !r3.empty();
+        for (size_t k = 0; ok4 && k < t4.size() / 2; ++k) ok4 = std::fabs(t4[2 * k] - value(4, s0 + k)) < 2e-6f;
+        for (size_t k = 0; ok3 && k < r3.size() / 2; ++k) ok3 = std::fabs(r3[2 * k] - value(3, s1 + k)) < 2e-6f;
+        CHECK(ok4 && ok3);
+        clearRoot();
+    }
+    {
+        // One device is lost during the take: only its file ends there.
+        wait(100);
+        const uint64_t s0 = g_written.load() - 512, s1 = at1();
+        block(c, true, (double) s1, 1); block(a, true, (double) s0); block(b, true, (double) s0);
+        CHECK(waitLine("REC 0:"));
+        g_playing = {a, b};
+        g_playing1 = {c};
+        streamTo(s0 + 20480);
+        wait(100);
+        g_playing1.clear();
+        g_streamings[1].store(false);
+        streamTo(s0 + 51200);
+        g_playing.clear();
+        CHECK(takeActive());
+        block(a, false, (double) (s0 + 51200)); block(b, false, (double) (s0 + 51200));
+        CHECK(waitLine("Saved 3 files, USB lost"));
+        const std::string take = takeFolder();
+        CHECK(frames(take + "/DT2 T04.wav") == 51200 && frames(take + "/DT2 T01 Kick_Hard.wav") == 51200);
+        const size_t n = frames(take + "/AR T03 RS_CP.wav");
+        CHECK(n >= 19000 && n <= 22000);
+        clearRoot();
+        dtb::rec::onBlock(c, 1, false, false, 0.0, 470);
+    }
+    {
+        // It is not there when the take starts: the others record under their usual names. An edge its instance
+        // sees much later (it comes back mid-song) does not get into the take.
+        wait(100);
+        const uint64_t s0 = g_written.load() - 512;
+        block(a, true, (double) s0); block(b, true, (double) s0);
+        CHECK(waitLine("REC 0:"));
+        g_playing = {a, b};
+        streamTo(s0 + 10240);
+        g_streamings[1].store(true);
+        block(c, true, (double) at1(), 1);
+        g_playing1 = {c};
+        streamTo(s0 + 20480);
+        g_playing.clear();
+        g_playing1.clear();
+        block(a, false, (double) (s0 + 20480)); block(b, false, (double) (s0 + 20480)); block(c, false, (double) at1(), 1);
+        CHECK(waitLine("Saved 2 files"));
+        const auto files = list(takeFolder());
+        CHECK(files.size() == 2 && files[0] == "T01 Kick_Hard.wav" && files[1] == "T04.wav");
+        clearRoot();
+    }
+    {
+        // DEVICE pressed during a take: that instance's file ends, the rest goes on.
+        wait(100);
+        const uint64_t s0 = g_written.load() - 512;
+        block(a, true, (double) s0); block(b, true, (double) s0); block(c, true, (double) at1(), 1);
+        CHECK(waitLine("REC 0:"));
+        g_playing = {a, b};
+        g_playing1 = {c};
+        streamTo(s0 + 10240);
+        wait(50);
+        g_playing = {a};
+        g_playing1 = {c, b};   // b plays the other device from here on
+        streamTo(s0 + 30720);
+        g_playing.clear();
+        g_playing1.clear();
+        block(a, false, (double) (s0 + 30720)); block(b, false, (double) at1(), 1); block(c, false, (double) at1(), 1);
+        CHECK(waitLine("Saved 3 files"));
+        const std::string take = takeFolder();
+        CHECK(frames(take + "/DT2 T04.wav") == 30720);
+        const size_t n = frames(take + "/DT2 T01 Kick_Hard.wav");
+        CHECK(n >= 9000 && n <= 12000);
+        CHECK(frames(take + "/AR T03 RS_CP.wav") > 30000);
+        clearRoot();
+    }
+    {
+        // One device's instances never see the Stop: its files end shortly after the others'.
+        wait(100);
+        const uint64_t s0 = g_written.load() - 512;
+        block(a, true, (double) s0); block(c, true, (double) at1(), 1);
+        CHECK(waitLine("REC 0:"));
+        g_playing = {a};
+        g_playing1 = {c};
+        streamTo(s0 + 10240);
+        g_playing.clear();
+        g_playing1.clear();
+        block(a, false, (double) (s0 + 10240));
+        CHECK(waitLine("Saved", 3000));
+        CHECK(!takeActive());
+        clearRoot();
+        block(c, false, (double) at1(), 1);
+    }
+    g_streamings[1].store(false);
+    leave(c);
+    wait(100);
+    block(b, false, (double) (g_written.load() - 512));
 
     leave(b);
     // Review #2: the last instance leaves mid-take with the disk stuck: leave() returns quickly and the
