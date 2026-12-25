@@ -579,13 +579,13 @@ Not measured: there is no Rytm here. A user asked for it and offered to test. Ve
   - BUILD made 7 tracks, each with its own source and MIDI channel. Eight instances: 1 resync and 2 underruns at the start of
     the first one, none on the others, none added in the following minutes.
   - ALL, 10.9 s: 8 files of equal length (523855 frames, 48 kHz, 24-bit), no gap shared by the tracks, names without a device
-    prefix (one device in the take).
+    prefix (one device in the take). Tracks 1-7 carry signal; track 8 was muted on the Digitakt and its file is silent.
   - Cable pulled during a take: "Digitakt 1 not connected", "REC stopped: USB lost", 8 files of equal length (8.5 s) kept.
   - A project with the eight instances saved and loaded again: every source and MIDI channel came back.
   - A project of 2026-11-29 (older than 1.5, made with a Digitakt II, 19 instances) took the first Digitakt, the only device
     connected. All 19 ran without new resyncs or underruns; a source the first Digitakt does not have reads "Chorus: not on
     Digitakt 1". Saving such a project now would store the first Digitakt as its device; it was not saved.
-  - Not covered: two devices at once, DEVICE, a Digitakt II with this version, a project loaded without its device, a USB hub.
+  - Not covered: track 8 with signal, two devices at once, DEVICE, a Digitakt II with this version, a project loaded without its device, a USB hub.
 
 **To check on the MPC before a release**, with a Digitakt II and a first Digitakt:
 
