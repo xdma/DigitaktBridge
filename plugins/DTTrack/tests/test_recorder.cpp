@@ -35,7 +35,7 @@ const float* ring(int) { return g_ring.data(); }
 uint64_t written(int) { return g_written.load(); }
 }
 namespace dtb::midi {
-bool sampleName(int track, char* out, int cap, uint32_t*)
+bool sampleName(int, int track, char* out, int cap, uint32_t*)
 {
     if (track != 0 || !out) return false;
     std::snprintf(out, (size_t) cap, "Kick/Hard");

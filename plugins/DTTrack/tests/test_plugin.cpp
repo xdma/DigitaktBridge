@@ -26,7 +26,7 @@ extern "C" AEffect* VSTPluginMain(audioMasterCallback host);
 
 // ---- the stand-in for midi.cpp ----
 namespace dtb::midi {
-Port g_ports[64];   // one per Plug the test creates
+Port g_ports[128];   // one per Plug the test creates
 int g_next = 0;
 Port* acquire() { Port* p = &g_ports[g_next++]; p->used.store(1); return p; }
 void release(Port* p) { if (p) p->used.store(0); }
@@ -34,17 +34,15 @@ State g_state = kConnected;
 const char* g_name = "BD Booming";
 uint32_t g_serial = 1;
 int g_requests = 0;
-State state() { return g_state; }
-bool sampleName(int track, char* out, int cap, uint32_t* serial)
+State state(int) { return g_state; }
+bool sampleName(int, int track, char* out, int cap, uint32_t* serial)
 {
     if (serial) *serial = g_serial;
     if (track != 0) return false;
     if (out && cap > 0) { std::strncpy(out, g_name, (size_t) cap - 1); out[cap - 1] = 0; }
     return true;
 }
-void requestSamples() { ++g_requests; }
-Device g_device = kNoDevice;
-void setDevice(Device d) { g_device = d; }
+void requestSamples(int) { ++g_requests; }
 } // namespace dtb::midi
 
 namespace {
@@ -696,7 +694,7 @@ int main()
               "rytm: Rytm 1, Model 1 (the small layout), Audio Only 0");
         check(display(kStatusIdx) == "Connected: Rytm MKII (beta)" && display(kStatusIdx + 1) == "MIDI: BD", "rytm: both lines");
         check(display(kRytmIdx) == "Not supported on Rytm MKII", "rytm: the LFO2 page's note");
-        check(dtb::midi::g_device == dtb::kRytm2, "rytm: the MIDI worker is told");
+        check(p.port->target.load() == dtb::midi::Port::targetOf(0, 0), "rytm: the MIDI port is on its device, channel 1");
         check(display(ccIndex("s_length")) == "End 120" && display(ccIndex("l1_dest")) == "n/a", "rytm: Length reads as its END, no destination");
         setSrc(p, 8, true);
         setSrc(p, 1, false);

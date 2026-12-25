@@ -1,6 +1,8 @@
 // midi.cpp - see midi.h. Licence: GPL-3.0-or-later.
 #include "midi.h"
 
+#include "bridge.h"
+
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -15,16 +17,6 @@ namespace dtb::midi {
 
 namespace {
 
-// Matched inside the ALSA client name: "Elektron Digitakt" (DT1), "Elektron Digitakt II". The Rytm's name was
-// never seen; "Rytm" is in every product name it has.
-const char* targetFor(int device)
-{
-#ifndef DTTRACK_TEST_RYTM   // (a test build's "Rytm" is a Digitakt, bridge.cpp)
-    if (device == kRytm2) return "Rytm";
-#endif
-    (void) device;
-    return "Digitakt";
-}
 constexpr int kTargetPort = 0;
 constexpr int kMaxInput = 256;              // input events per poll at most
 
@@ -71,7 +63,7 @@ void Worker::start()
                 clock_.sleepMs(api_.ok ? kPollMs : 100);
             }
             drainOut();   // the last instance's note-offs still go out
-            closeSeq(clock_.nowMs());
+            closeAll();
         });
     }
     catch (const std::system_error&)
@@ -94,7 +86,7 @@ Port* Worker::acquirePort()
         int expected = 0;
         if (p.used.compare_exchange_strong(expected, 1))
         {
-            p.channel.store(-1, std::memory_order_relaxed);
+            p.target.store(-1, std::memory_order_relaxed);
             p.in.clear();   // (its consumer, the new instance's audio thread, has not started)
             return &p;
         }
@@ -105,7 +97,7 @@ Port* Worker::acquirePort()
 void Worker::releasePort(Port* p)
 {
     if (!p) return;
-    p->channel.store(-1, std::memory_order_relaxed);
+    p->target.store(-1, std::memory_order_relaxed);
     p->used.store(0, std::memory_order_release);
 }
 
@@ -122,73 +114,150 @@ void Worker::pollOnce()
     if (statusPath_ && now >= nextStatus_)
     {
         nextStatus_ = now + 1000;
-        writeStatus(now);
+        writeStatus();
     }
     if (!api_.ok)
     {
-        state.store(kNoAlsa, std::memory_order_relaxed);
         OutEvent e;
         for (Port& p : ports_) while (p.out.pop(e)) {}   // nowhere to send: drop
         return;
     }
-    const int dev = device.load(std::memory_order_relaxed);
-    if (const char* want = targetFor(dev); !targetName_ || std::strcmp(want, targetName_) != 0)
-    {
-        if (target_ >= 0)   // another device now: what is queued still goes to the old one
+    if (units_)
+        for (int u = 0; u < kMaxUnits; ++u)
         {
-            drainOut();
-            closeSeq(now);
+            const UnitInfo info = units_(u);
+            setUnit(u, info.device, info.usb);
         }
-        targetName_ = want;
-        nextTry_ = now;
-    }
-    if (target_ < 0)
-    {
-        if (now >= nextTry_) connect(now);
-    }
-    else if (now >= nextCheck_)
-    {
-        // The Digitakt unplugged (or re-enumerated) takes the connection with it, and
-        // sends still succeed: look at the client list.
-        nextCheck_ = now + kRetryMs;
-        if (api_.findClient(targetName_) != target_) closeSeq(now);
-    }
+    for (Connection& c : connections_) c.step(api_, now);
     drainOut();
-    if (target_ >= 0)
+    for (int u = 0; u < kMaxUnits; ++u)
     {
-        readInput(now);
-        if (hasSampleNames((Device) dev)) samples(now);
+        Connection& c = connections_[u];
+        if (!c.connected()) continue;
+        c.read(api_, now, [&](int ch, int cc, int v) {
+            for (Port& port : ports_)
+                if (port.used.load(std::memory_order_acquire) && port.target.load(std::memory_order_relaxed) == Port::targetOf(u, ch))
+                    port.in.push(InCC{(uint8_t) cc, (uint8_t) v});
+        });
+        c.samples(api_, now);
     }
 }
 
-void Worker::connect(double now)
+void Worker::setUnit(int u, Device d, uint32_t usb)
+{
+    Connection& c = connections_[u];
+    if (audioOnly(d) || !usb) d = kNoDevice;
+    if (d == kNoDevice) usb = 0;
+    if (c.device == d && c.usb == usb) return;
+    drainOut();   // what is queued still goes to the old one
+    c.close(api_, clock_.nowMs() - Connection::kRetryMs);   // (connect at once)
+    c.device = d;
+    c.usb = usb;
+}
+
+void Worker::closeAll()
+{
+    for (Connection& c : connections_) c.close(api_, clock_.nowMs());
+}
+
+void Worker::drainOut()
+{
+    OutEvent e;
+    for (Port& p : ports_)
+        while (p.out.pop(e))
+            if (e.unit < kMaxUnits) connections_[e.unit].send(api_, e);
+}
+
+bool Worker::sampleName(int u, int t, char* out, int cap, uint32_t* serial) const
+{
+    if (isPlace(u)) return connections_[u].sampleName(t, out, cap, serial);
+    if (serial) *serial = 0;
+    return false;
+}
+
+// Plain text for SSH: tail /tmp/dttrack-midi.txt while testing on the MPC.
+void Worker::writeStatus()
+{
+    char tmp[128];
+    std::snprintf(tmp, sizeof tmp, "%s.tmp", statusPath_);
+    FILE* f = std::fopen(tmp, "w");
+    if (!f) return;
+    static const char* kStates[] = {"no-alsa", "searching", "connected"};
+    if (!api_.ok) std::fprintf(f, "state no-alsa\n");
+    for (int u = 0; u < kMaxUnits; ++u)
+    {
+        const Connection& c = connections_[u];
+        if (c.device == kNoDevice) continue;
+        std::fprintf(f, "unit %d device %s usb %u:%u\nunit %d state %s client %d\n"
+                        "unit %d sent %u send_errors %u received %u sysex_timeouts %u\n",
+                     u, deviceName(c.device), c.usb >> 8, c.usb & 0xffu, u, kStates[c.state.load()], c.client(),
+                     u, c.sent.load(), c.sendErrors.load(), c.received.load(), c.sysexTimeouts.load());
+        for (int t = 0; t < sysex::kMaxTracks; ++t)
+        {
+            char name[kNameMax];
+            if (c.sampleName(t, name, sizeof name)) std::fprintf(f, "unit %d track %d sample %s\n", u, t + 1, name);
+        }
+    }
+    for (int i = 0; i < kMaxPorts; ++i)
+        if (ports_[i].used.load())
+        {
+            const int t = ports_[i].target.load();
+            std::fprintf(f, "port %d unit %d channel %d dropped %u\n", i, t < 0 ? -1 : t >> 8, t < 0 ? -1 : t & 0xff, ports_[i].dropped.load());
+        }
+    std::fclose(f);
+    std::rename(tmp, statusPath_);
+}
+
+// ---- one device's connection ----
+
+void Connection::step(alsa::SeqApi& api, double now)
+{
+    if (device == kNoDevice)
+    {
+        state.store(kSearching, std::memory_order_relaxed);
+        return;
+    }
+    if (target_ < 0)
+    {
+        if (now >= nextTry_) connect(api, now);
+    }
+    else if (now >= nextCheck_)
+    {
+        // The device unplugged (or re-enumerated) takes the connection with it, and
+        // sends still succeed: look at the client list.
+        nextCheck_ = now + kRetryMs;
+        if (api.clientOnUsb((int) (usb >> 8), (int) (usb & 0xffu)) != target_) close(api, now);
+    }
+}
+
+void Connection::connect(alsa::SeqApi& api, double now)
 {
     nextTry_ = now + kRetryMs;
+    state.store(kSearching, std::memory_order_relaxed);
+    const int id = api.clientOnUsb((int) (usb >> 8), (int) (usb & 0xffu));
+    if (id < 0) return;
     if (!h_)
     {
         void* h = nullptr;
-        if (api_.open(&h, "default", alsa::kSeqOpenDuplex, 0) < 0 || !h) return;
+        if (api.open(&h, "default", alsa::kSeqOpenDuplex, 0) < 0 || !h) return;
         h_ = h;
-        api_.setName(h_, "DT Track");
-        const bool nonblocking = api_.nonblock(h_, 1) >= 0;
+        api.setName(h_, "DT Track");
+        const bool nonblocking = api.nonblock(h_, 1) >= 0;
         const unsigned type = alsa::kSeqTypeMidiGeneric | alsa::kSeqTypeApplication;
-        outPort_ = api_.createPort(h_, "DT Track out", alsa::kSeqCapRead, type);
-        inPort_ = api_.createPort(h_, "DT Track in", alsa::kSeqCapWrite, type);
+        outPort_ = api.createPort(h_, "DT Track out", alsa::kSeqCapRead, type);
+        inPort_ = api.createPort(h_, "DT Track in", alsa::kSeqCapWrite, type);
         if (!nonblocking || outPort_ < 0 || inPort_ < 0)
         {
-            closeSeq(now);
+            close(api, now);
             return;
         }
     }
-    state.store(kSearching, std::memory_order_relaxed);
-    const int id = api_.findClient(targetName_);
-    if (id < 0) return;
-    if (api_.connectTo(h_, outPort_, id, kTargetPort) < 0)
+    if (api.connectTo(h_, outPort_, id, kTargetPort) < 0)
     {
-        closeSeq(now);
+        close(api, now);
         return;
     }
-    api_.connectFrom(h_, inPort_, id, kTargetPort);
+    api.connectFrom(h_, inPort_, id, kTargetPort);
     target_ = id;
     nextCheck_ = now + kRetryMs;
     sx_ = Sx::Idle;
@@ -198,93 +267,65 @@ void Worker::connect(double now)
     state.store(kConnected, std::memory_order_relaxed);
 }
 
-void Worker::closeSeq(double now)
+void Connection::close(alsa::SeqApi& api, double now)
 {
-    if (h_) api_.close(h_);
+    if (h_) api.close(h_);
     h_ = nullptr;
     outPort_ = inPort_ = -1;
     target_ = -1;
     nextTry_ = now + kRetryMs;
     sx_ = Sx::Idle;
     for (int t = 0; t < sysex::kMaxTracks; ++t) setName(t, "");
-    if (api_.ok) state.store(kSearching, std::memory_order_relaxed);
+    if (api.ok) state.store(kSearching, std::memory_order_relaxed);
 }
 
-void Worker::drainOut()
+void Connection::send(alsa::SeqApi& api, const OutEvent& e)
 {
-    OutEvent e;
-    for (Port& p : ports_)
-        while (p.out.pop(e))
-        {
-            if (target_ < 0) continue;   // not connected: dropped
-            alsa::SeqEvent ev;
-            if (e.kind == kCC) alsa::ccEvent(ev, outPort_, e.channel, e.a, e.b);
-            else alsa::noteEvent(ev, outPort_, e.kind == kNoteOn, e.channel, e.a, e.b);
-            const int r = api_.outputDirect(h_, &ev);
-            if (r >= 0) sent.store(sent.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-            else sendErrors.store(sendErrors.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-        }
+    if (target_ < 0) return;   // not connected: dropped
+    alsa::SeqEvent ev;
+    if (e.kind == kCC) alsa::ccEvent(ev, outPort_, e.channel, e.a, e.b);
+    else alsa::noteEvent(ev, outPort_, e.kind == kNoteOn, e.channel, e.a, e.b);
+    const int r = api.outputDirect(h_, &ev);
+    if (r >= 0) sent.store(sent.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    else sendErrors.store(sendErrors.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 }
 
-void Worker::readInput(double now)
+template <class Fn>
+void Connection::read(alsa::SeqApi& api, double now, Fn&& onCC)
 {
     for (int n = 0; n < kMaxInput && h_; ++n)
     {
         void* p = nullptr;
-        if (api_.input(h_, &p) < 0 || !p) return;
+        if (api.input(h_, &p) < 0 || !p) return;
         alsa::SeqEvent ev;
         std::memcpy(&ev, p, sizeof ev);
         received.store(received.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         if (ev.type == alsa::kSeqEvController)
         {
             const int ch = ev.data.raw8[0], cc = (int) ev.data.raw32[1], v = (int) ev.data.raw32[2];
-            if (cc < 0 || cc > 127 || v < 0 || v > 127) continue;
-            for (Port& port : ports_)
-                if (port.used.load(std::memory_order_acquire) && port.channel.load(std::memory_order_relaxed) == ch)
-                    port.in.push(InCC{(uint8_t) cc, (uint8_t) v});
+            if (cc >= 0 && cc <= 127 && v >= 0 && v <= 127) onCC(ch, cc, v);
         }
         else if (ev.type == alsa::kSeqEvSysex && (ev.flags & alsa::kSeqLengthMask) == alsa::kSeqLengthVariable &&
                  ev.data.ext.ptr)
         {
             assembler_.feed(static_cast<const uint8_t*>(ev.data.ext.ptr), ev.data.ext.len,
-                            [&](const uint8_t* m, size_t len) { onSysex(m, len, now); });
+                            [&](const uint8_t* m, size_t len) { onSysex(api, m, len, now); });
         }
     }
 }
 
-// Plain text for SSH: tail /tmp/dttrack-midi.txt while testing on the MPC.
-void Worker::writeStatus(double)
-{
-    char tmp[128];
-    std::snprintf(tmp, sizeof tmp, "%s.tmp", statusPath_);
-    FILE* f = std::fopen(tmp, "w");
-    if (!f) return;
-    static const char* kStates[] = {"no-alsa", "searching", "connected"};
-    std::fprintf(f, "state %s\nclient %d\nsent %u\nsend_errors %u\nreceived %u\nsysex_timeouts %u\n",
-                 kStates[state.load()], target_, sent.load(), sendErrors.load(), received.load(), sysexTimeouts.load());
-    for (int i = 0; i < kMaxPorts; ++i)
-        if (ports_[i].used.load())
-            std::fprintf(f, "port %d channel %d dropped %u\n", i, ports_[i].channel.load(), ports_[i].dropped.load());
-    for (int t = 0; t < sysex::kMaxTracks; ++t)
-    {
-        char name[kNameMax];
-        if (sampleName(t, name, sizeof name)) std::fprintf(f, "track %d sample %s\n", t + 1, name);
-    }
-    std::fclose(f);
-    std::rename(tmp, statusPath_);
-}
-
 // ---- sample names ----
 
-bool Worker::sendSysex(const uint8_t* msg, size_t len)
+bool Connection::sendSysex(alsa::SeqApi& api, const uint8_t* msg, size_t len)
 {
     alsa::SeqEvent ev;
     alsa::sysexEvent(ev, outPort_, msg, (unsigned) len);
-    return api_.outputDirect(h_, &ev) >= 0;
+    return api.outputDirect(h_, &ev) >= 0;
 }
 
-void Worker::samples(double now)
+void Connection::samples(alsa::SeqApi& api, double now)
 {
+    if (!hasSampleNames(device)) return;
     if (sx_ != Sx::Idle && now > deadline_)
     {
         sysexTimeouts.store(sysexTimeouts.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
@@ -300,7 +341,7 @@ void Worker::samples(double now)
     if (now < nextRam_) return;
     uint8_t frame[32];
     waitSeq_ = seq_++;
-    if (!sendSysex(frame, sysex::ramRead(waitSeq_, frame)))
+    if (!sendSysex(api, frame, sysex::ramRead(waitSeq_, frame)))
     {
         retryLater(now);
         return;
@@ -309,7 +350,7 @@ void Worker::samples(double now)
     deadline_ = now + kReplyTimeoutMs;
 }
 
-void Worker::onSysex(const uint8_t* msg, size_t len, double now)
+void Connection::onSysex(alsa::SeqApi& api, const uint8_t* msg, size_t len, double now)
 {
     sysex::Reply r;
     if (sx_ == Sx::Idle || !sysex::unframe(msg, len, replyBuf_, r) || r.seq != waitSeq_) return;
@@ -350,7 +391,7 @@ void Worker::onSysex(const uint8_t* msg, size_t len, double now)
             uint8_t frame[32];
             waitSeq_ = seq_++;
             waitTrack_ = i;
-            if (!sendSysex(frame, sysex::pathByHash(waitSeq_, known_[i].hash, known_[i].size, frame))) break;
+            if (!sendSysex(api, frame, sysex::pathByHash(waitSeq_, known_[i].hash, known_[i].size, frame))) break;
             sx_ = Sx::WaitPath;
             deadline_ = now + kReplyTimeoutMs;
             return;
@@ -360,12 +401,12 @@ void Worker::onSysex(const uint8_t* msg, size_t len, double now)
 }
 
 // A read failed: again after kRetryMs, at most kSampleTries times, then wait for a request.
-void Worker::retryLater(double now)
+void Connection::retryLater(double now)
 {
     nextRam_ = --triesLeft_ > 0 ? now + kRetryMs : kNever;
 }
 
-void Worker::setName(int t, const char* name)
+void Connection::setName(int t, const char* name)
 {
     Name& n = names_[t];
     uint32_t w[kNameMax / 4] = {};
@@ -381,7 +422,7 @@ void Worker::setName(int t, const char* name)
     n.seq.store(s + 2, std::memory_order_release);
 }
 
-bool Worker::sampleName(int t, char* out, int cap, uint32_t* serial) const
+bool Connection::sampleName(int t, char* out, int cap, uint32_t* serial) const
 {
     if (t < 0 || t >= sysex::kMaxTracks) return false;
     const Name& n = names_[t];
@@ -416,18 +457,18 @@ int g_refs = 0;
 
 Worker& worker()
 {
+    const Worker::UnitSource units = [](int u) { return Worker::UnitInfo{identDevice(dtb::units().ident[u]), usbAddress(u)}; };
 #if defined(__linux__)
-    static Worker w(systemClock(), "/tmp/dttrack-midi.txt");
+    static Worker w(systemClock(), units, "/tmp/dttrack-midi.txt");
 #else
-    static Worker w(systemClock(), nullptr);
+    static Worker w(systemClock(), units, nullptr);
 #endif
     return w;
 }
 
-State state() { return (State) worker().state.load(std::memory_order_relaxed); }
-bool sampleName(int track, char* out, int cap, uint32_t* serial) { return worker().sampleName(track, out, cap, serial); }
-void setDevice(Device d) { worker().device.store(d, std::memory_order_relaxed); }
-void requestSamples() { worker().wantSamples.store(true, std::memory_order_release); }
+State state(int u) { return worker().state(u); }
+bool sampleName(int u, int track, char* out, int cap, uint32_t* serial) { return worker().sampleName(u, track, out, cap, serial); }
+void requestSamples(int u) { worker().requestSamples(u); }
 
 Port* acquire()
 {

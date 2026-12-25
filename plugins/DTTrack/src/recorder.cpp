@@ -346,7 +346,7 @@ void runTake()
         m->mix.start(mask, s.gain.load(std::memory_order_relaxed));
         char sample[64] = "";
         const int track = s.midiTrack.load(std::memory_order_relaxed);
-        if (track >= 0 && !dtb::midi::sampleName(track, sample, sizeof sample, nullptr)) sample[0] = 0;
+        if (track >= 0 && !dtb::midi::sampleName(0, track, sample, sizeof sample, nullptr)) sample[0] = 0;
         // A Rytm: the output's name ("T03 RS_CP"); it has no sample names.
         if (identDevice(units().ident[0]) == kRytm2)
             for (int pad = 1; pad <= 8; ++pad)

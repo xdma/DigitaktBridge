@@ -1,9 +1,41 @@
 // alsa_dl.cpp - see alsa_dl.h. Licence: GPL-3.0-or-later.
 #include "alsa_dl.h"
 
+#include <cstdio>
+
+namespace dtb::alsa {
+
+int clientForUsb(const char* procRoot, int bus, int address)
+{
+    constexpr int kCards = 32, kGlobalClients = 16, kClientsPerCard = 4;   // (Linux: SNDRV_CARDS, sound/core/seq)
+    char path[256], line[256];
+    for (int card = 0; card < kCards; ++card)
+    {
+        std::snprintf(path, sizeof path, "%s/card%d/usbbus", procRoot, card);
+        FILE* f = std::fopen(path, "r");
+        if (!f) continue;
+        int b = -1, a = -1;
+        const bool here = std::fscanf(f, "%d/%d", &b, &a) == 2 && b == bus && a == address;
+        std::fclose(f);
+        if (!here) continue;
+
+        const int client = kGlobalClients + kClientsPerCard * card;
+        std::snprintf(path, sizeof path, "%s/seq/clients", procRoot);
+        f = std::fopen(path, "r");
+        if (!f) return -1;
+        bool there = false;
+        int id = -1;
+        while (!there && std::fgets(line, sizeof line, f)) there = std::sscanf(line, "Client %d :", &id) == 1 && id == client;
+        std::fclose(f);
+        return there ? client : -1;
+    }
+    return -1;
+}
+
+} // namespace dtb::alsa
+
 #if defined(__linux__)
 
-#include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
 
@@ -50,6 +82,7 @@ SeqApi load()
     ok &= sym(lib, a.nonblock, "snd_seq_nonblock");
     ok &= sym(lib, a.input, "snd_seq_event_input");
     a.findClient = findClient;
+    a.clientOnUsb = [](int bus, int address) { return clientForUsb("/proc/asound", bus, address); };
     if (!ok)
     {
         dlclose(lib);

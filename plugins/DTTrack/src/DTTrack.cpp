@@ -407,9 +407,16 @@ public:
         }
 
         // Notes from the MPC track to the Digitakt track MIDI goes to.
-        dtb::midi::setDevice(dev);
-        if (midi_) midi_->setChannel(channel);
         PortSink sink{midi_};
+        if (unit != midiUnit_)   // another device: release its notes there, then start from the values as they are
+        {
+            notes_.allOff(sink);
+            midiUnit_ = unit;
+            int values[dtb::cc::kCount];
+            ccValues(values);
+            sender_.rebaseline(values);
+        }
+        if (midi_) midi_->setTarget(unit, channel);
         notes_.update(channel, getInt(kTranspose), ctx.transport.valid && ctx.transport.playing, sink,
                       dtb::triggerNote(dev, channel));
         for (int i = 0; i < ctx.numMidiEvents; ++i)
@@ -462,7 +469,7 @@ public:
         const int read = getInt(kRead);
         if (read != lastRead_)
         {
-            if (lastRead_ >= 0) dtb::midi::requestSamples();
+            if (lastRead_ >= 0) dtb::midi::requestSamples(unit);
             lastRead_ = read;
         }
         if (displayHold_ > 0 && (displayHold_ -= n) <= 0)
@@ -472,7 +479,7 @@ public:
         }
         const int status = dtb::status::code(statusNow(mask, channel, dev));
         uint32_t serial = 0;
-        if (channel >= 0) dtb::midi::sampleName(channel, nullptr, 0, &serial);
+        if (channel >= 0) dtb::midi::sampleName(unit, channel, nullptr, 0, &serial);
         // What the sample line depends on: the name (its serial) and which case it shows.
         const int midiChoice = getInt(kMidi);
         const uint32_t tracks = mask & dtb::sources::kTracks;
@@ -665,7 +672,7 @@ private:
         }
         const uint32_t others = slot_ ? slot_->othersMask.load(std::memory_order_relaxed) : 0;
         const int unit = unit_.load(std::memory_order_relaxed);
-        return dtb::status::compute((int) (unit >= 0 ? dtb::state(unit) : dtb::bridgeState()), dtb::midi::state() == dtb::midi::kConnected, midiTrack, mask, others, dev);
+        return dtb::status::compute((int) (unit >= 0 ? dtb::state(unit) : dtb::bridgeState()), dtb::midi::state(unit) == dtb::midi::kConnected, midiTrack, mask, others, dev);
     }
 
     // The Digitakt track MIDI goes to (-1: none). Not past this Digitakt's audio tracks: on a first
@@ -680,10 +687,10 @@ private:
     }
 
     // The sample line: the MIDI track's sample name, or why no MIDI goes out.
-    static std::string sampleText(int midiChoice, uint32_t mask, int midiTrack, dtb::Device dev)
+    std::string sampleText(int midiChoice, uint32_t mask, int midiTrack, dtb::Device dev) const
     {
         char name[dtb::midi::kNameMax];
-        const bool known = midiTrack >= 0 && dtb::midi::sampleName(midiTrack, name, sizeof name, nullptr);
+        const bool known = midiTrack >= 0 && dtb::midi::sampleName(unit_.load(std::memory_order_relaxed), midiTrack, name, sizeof name, nullptr);
         return dtb::status::sampleLine(midiChoice, mask, midiTrack, known ? name : nullptr, dev);
     }
 
@@ -831,8 +838,9 @@ private:
 
     dtb::InstanceStats* slot_ = nullptr;
     std::atomic<int> unit_{-1};         // the place of its unit now (bridge.h), -1: not there
+    int midiUnit_ = -1;                 // the one MIDI goes to (audio thread)
     uint32_t unitEpoch_ = 0;            // dtb::unitsEpoch() when it was looked up
-    dtb::midi::Port* midi_ = nullptr;   // nullptr: all MIDI ports taken (32 instances)
+    dtb::midi::Port* midi_ = nullptr;   // nullptr: all MIDI ports taken (64 instances)
     dtb::NoteRouter notes_;
     dtb::cc::Sender sender_;
     bool notifyPending_[dtb::cc::kCount] = {};   // set from the Digitakt, not yet told to the MPC
