@@ -86,6 +86,8 @@ enum ParamIndex
     kAfterPick = kFirstPick + dtb::kNumSources,
     kPool = kAfterPick,             // POOL: takes go into the MPC's sample pool (linked)
     kRytm,                          // display only: 1 with an Analog Rytm (named pads; hides what only it lacks)
+    kDevice,                        // DEVICE: every change plays the next connected device (units.h)
+    kDevices,                       // display only: 1 when there is another device to switch to (shows DEVICE)
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -128,7 +130,7 @@ public:
         addParam(mpc::floatParam("extra", "Extra", 0.0f, 20.0f, kDefaultExtraMs, "ms", 1));
         addParam(mpc::intParam("transpose", "Transpose", -36, 36, 0, "st"));
         for (int i = 0; i < dtb::cc::kLegacyCount; ++i) addParam(ccParam(dtb::cc::kDefs[i]));
-        addParam(displayParam("d_status", "Status", dtb::status::kNumMsg * 32 - 1));
+        addParam(displayParam("d_status", "Status", 1023));
         addParam(displayParam("d_sample", "Sample", 1023));
         mpc::Param read = mpc::boolParam("read", "Read", false);
         read.automatable = false;
@@ -198,6 +200,10 @@ public:
             addParam(pool);
         }
         addParam(displayParam("rytm", "Rytm", 1));
+        mpc::Param device = mpc::boolParam("device", "Device", false);
+        device.automatable = false;
+        addParam(device);
+        addParam(displayParam("devices", "Devices", 1));
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
@@ -207,7 +213,7 @@ public:
                       "the skin and tests know these indices");
         static_assert(kRec == 65 && kRecAll == 66 && kRecInt == 67 && kRecLine == 68 && kAudioOnly == 69,
                       "the skin and tests know these indices");
-        static_assert(kBuild == 70 && kCreate == 71 && kFirstPick == 72 && kPool == 93 && kRytm == 94,
+        static_assert(kBuild == 70 && kCreate == 71 && kFirstPick == 72 && kPool == 93 && kRytm == 94 && kDevice == 95 && kDevices == 96,
                       "the skin and tests know these indices");
         static_assert(dtb::kNumSources == dtb::sources::kNumSources, "one toggle per Overbridge pair");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
@@ -261,14 +267,14 @@ public:
         intLink_.baseline(getInt(kRecInt));
         poolLink_.baseline(getInt(kPool));
         lastBuild_ = -1;      // build mode ends on a load (process() turns a loaded BUILD off)
-        lastCreate_ = -1;
+        lastCreate_ = lastDevice_ = -1;
         for (int& v : toldPick_) v = -1;
         shownRecLine_ = -1;
         int v[dtb::cc::kCount];
         ccValues(v);
         sender_.rebaseline(v);
         for (bool& p : notifyPending_) p = false;
-        shownStatus_ = shownSample_ = shownModel_ = shownAudioOnly_ = shownRytm_ = -1;   // tell the MPC both lines (and Model) again ...
+        forgetShown();                      // tell the MPC both lines (and Model) again ...
         displayHold_ = kLoadHoldFrames;     // ... and once more after the MPC's load hold
     }
 
@@ -289,11 +295,21 @@ public:
             applyMask(dtb::sources::turnOn(currentMask(), index - kFirstSrc));
     }
 
-    // A one-byte extra state, only so that a state load reaches loadExtraState() (the SDK skips it for an
-    // empty one): a loaded instance's Volume wins over the GLOBAL group (volume_link.h).
-    void saveExtraState(std::vector<uint8_t>& out) override { out.push_back(1); }
-    void loadExtraState(const uint8_t*, size_t) override
+    // The extra state: a version byte (2), then the unit this instance plays (units.h, 8 bytes, low first; 0: none
+    // chosen). Up to 1.4.0 it was the byte 1 alone: no choice, so the first device is taken. Never empty: the SDK
+    // skips loadExtraState() then, and a loaded instance's Volume must win over the GLOBAL group (volume_link.h).
+    void saveExtraState(std::vector<uint8_t>& out) override
     {
+        out.push_back(2);
+        const dtb::Ident w = want();
+        for (int i = 0; i < 8; ++i) out.push_back((uint8_t) (w >> (8 * i)));
+    }
+    void loadExtraState(const uint8_t* data, size_t size) override
+    {
+        dtb::Ident w = 0;
+        if (size >= 9 && data[0] >= 2)
+            for (int i = 0; i < 8; ++i) w |= (dtb::Ident) data[1 + i] << (8 * i);
+        dtb::setWant(slot_, w);
         link_.markLoaded();
         allLink_.markLoaded();
         intLink_.markLoaded();
@@ -318,7 +334,9 @@ public:
         const dtb::Device dev = device();
         if (index == kStatus)
         {
-            out = dtb::status::text(statusNow(playedMask(), currentMidiTrack(), dev), dev);
+            const dtb::UnitList list = dtb::units();
+            const int unit = unit_.load(std::memory_order_relaxed);
+            out = dtb::status::text(statusNow(playedMask(), currentMidiTrack(), dev), dev, dtb::unitName(list, unit), dtb::unitPlace(list, unit));
             return true;
         }
         if (index == kAudioOnly)   // shown by the skin only on an audio-only device, where the knobs would be
@@ -331,7 +349,7 @@ public:
             out = std::string("Not supported on ") + dtb::deviceName(dev);
             return true;
         }
-        if (index >= kFirstFrame && index < kAfterFrames)   // a retired frame parameter: no text
+        if ((index >= kFirstFrame && index < kAfterFrames) || index == kDevices)   // a retired frame parameter, or only a flag for the skin: no text
         {
             out = " ";
             return true;
@@ -379,6 +397,7 @@ public:
         // template's sources it was loaded with would double that track for a moment.
         const bool pending = pendingSource_.load(std::memory_order_relaxed) >= 0;
         const uint32_t mask = pending ? 0u : dtb::sources::sanitize(pads);
+        stepDevice();
         stepUnit();
         const int unit = unit_.load(std::memory_order_relaxed);
         const dtb::Device dev = device();                                 // the screen: also while its unit is not there
@@ -474,10 +493,11 @@ public:
         }
         if (displayHold_ > 0 && (displayHold_ -= n) <= 0)
         {
-            shownStatus_ = shownSample_ = shownModel_ = shownAudioOnly_ = shownRytm_ = -1;
+            forgetShown();
             for (int& v : toldSrc_) v = -1;
         }
-        const int status = dtb::status::code(statusNow(mask, channel, dev));
+        // What the status line depends on: the message, and which devices are there (their names and places).
+        const uint64_t status = (uint64_t) dtb::unitsEpoch() << 32 | (uint32_t) (unit + 1) << 16 | (uint32_t) dtb::status::code(statusNow(mask, channel, dev));
         uint32_t serial = 0;
         if (channel >= 0) dtb::midi::sampleName(unit, channel, nullptr, 0, &serial);
         // What the sample line depends on: the name (its serial) and which case it shows.
@@ -490,14 +510,8 @@ public:
                                   : midiChoice >= 2 && midiChoice - 2 >= dtb::trackCount(dev)
                                     ? 19u + (uint32_t) (midiChoice - 2 - dtb::trackCount(dev))   // 19..26: one per track
                                   : (tracks & (tracks - 1)) ? 18u : 0u;
-        const int sampleKey = (int) (((serial + 8u * (uint32_t) dev) * 32u + lineCase) & 1023u);
-        if (status != shownStatus_ && told < kMaxNotifications)
-        {
-            set(kStatus, (float) status);
-            notifyHostParameterChanged(kStatus);
-            shownStatus_ = status;
-            ++told;
-        }
+        const uint64_t sampleKey = (uint64_t) serial << 32 | (uint32_t) (unit + 1) << 16 | (uint32_t) dev << 8 | lineCase;
+        tellText(kStatus, status, shownStatus_, told);
         const int model = dtb::smallLayout(dev) ? 1 : 0;   // (none known yet: the Digitakt II's full screen)
         if (model != shownModel_ && told < kMaxNotifications)
         {
@@ -514,6 +528,14 @@ public:
             shownRytm_ = rytm;
             ++told;
         }
+        const int devices = dtb::canSwitch(dtb::units(), unit) ? 1 : 0;
+        if (devices != shownDevices_ && told < kMaxNotifications)
+        {
+            set(kDevices, (float) devices);
+            notifyHostParameterChanged(kDevices);
+            shownDevices_ = devices;
+            ++told;
+        }
         const int audioOnly = dtb::audioOnly(dev) ? 1 : 0;
         if (audioOnly != shownAudioOnly_ && told < kMaxNotifications)
         {
@@ -522,13 +544,7 @@ public:
             shownAudioOnly_ = audioOnly;
             ++told;
         }
-        if (sampleKey != shownSample_ && told < kMaxNotifications)
-        {
-            set(kSample, (float) sampleKey);
-            notifyHostParameterChanged(kSample);
-            shownSample_ = sampleKey;
-            ++told;
-        }
+        tellText(kSample, sampleKey, shownSample_, told);
         // MPC Link (mpc_link.h): BUILD mode, CREATE, and a source BUILD queued for this new instance.
         stepBuild(pads, dev, n, told);
 
@@ -672,6 +688,8 @@ private:
         }
         const uint32_t others = slot_ ? slot_->othersMask.load(std::memory_order_relaxed) : 0;
         const int unit = unit_.load(std::memory_order_relaxed);
+        if (unit < 0 && want() && dtb::bridgeState() == dtb::kSearching) return {kNotConnected, 0};
+        if (unit >= 0 && dtb::refused(unit)) return {kUsbRefused, 0};
         return dtb::status::compute((int) (unit >= 0 ? dtb::state(unit) : dtb::bridgeState()), dtb::midi::state(unit) == dtb::midi::kConnected, midiTrack, mask, others, dev);
     }
 
@@ -799,6 +817,34 @@ private:
         unit_.store(u, std::memory_order_relaxed);
         if (slot_) slot_->unit.store(u, std::memory_order_relaxed);
     }
+    // DEVICE pressed: the next device there (the first, if this instance's own is missing). Not during the load hold:
+    // the MPC writes the loaded value then.
+    void stepDevice()
+    {
+        const int pressed = getInt(kDevice);
+        if (pressed == lastDevice_) return;
+        const bool press = lastDevice_ >= 0 && displayHold_ <= 0;
+        lastDevice_ = pressed;
+        if (!press) return;
+        const dtb::UnitList list = dtb::units();
+        const int now = unit_.load(std::memory_order_relaxed);
+        if (dtb::canSwitch(list, now)) dtb::setWant(slot_, list.ident[dtb::nextUnit(list, now)]);
+    }
+
+    // A text line whose key changed: another value for its parameter, so the MPC asks for the text again.
+    void tellText(int index, uint64_t key, uint64_t& shown, int& told)
+    {
+        if (key == shown || told >= kMaxNotifications) return;
+        set(index, (float) ((getInt(index) + 1) & 1023));
+        notifyHostParameterChanged(index);
+        shown = key;
+        ++told;
+    }
+    void forgetShown()
+    {
+        shownStatus_ = shownSample_ = kNothing;
+        shownModel_ = shownAudioOnly_ = shownRytm_ = shownDevices_ = -1;
+    }
     dtb::Ident want() const { return slot_ ? slot_->want.load(std::memory_order_acquire) : 0; }
     // The model of the unit this instance plays or waits for (kNoDevice: none seen yet).
     dtb::Device device() const
@@ -844,7 +890,10 @@ private:
     dtb::NoteRouter notes_;
     dtb::cc::Sender sender_;
     bool notifyPending_[dtb::cc::kCount] = {};   // set from the Digitakt, not yet told to the MPC
-    int shownStatus_ = -1, shownSample_ = -1;    // what the MPC was last told the text lines are
+    static constexpr uint64_t kNothing = ~0ull;
+    uint64_t shownStatus_ = kNothing, shownSample_ = kNothing;   // what the MPC was last told the text lines are about
+    int shownDevices_ = -1;
+    int lastDevice_ = -1;
     int shownModel_ = -1;                        // ... and Model
     int shownAudioOnly_ = -1;                    // ... and Audio Only
     int shownRytm_ = -1;                         // ... and Rytm

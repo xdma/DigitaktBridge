@@ -6,8 +6,10 @@
 // other: Main holds them already). Line 2 (sample): the MIDI track's sample name, or why no MIDI
 // goes out (on an audio-only device: that it gets no MIDI). The MPC copies display text into 32 bytes: every text here is ASCII and at most 31.
 //
-// The status is shown through a display parameter whose value is code(): a new message or pair is
-// a new value, so the MPC asks for the text again.
+// With several devices connected the first line names the unit and its place ("Digitakt II A 1/2", units.h).
+//
+// Each line is shown through a display parameter whose value changes whenever the text could: the MPC then asks for
+// the text again.
 #pragma once
 
 #include "device.h"
@@ -31,6 +33,8 @@ enum Msg : int
     kBuildFailed,               //   ... stopped early (the MPC's screen says why): pair = tracks made
     kBuildNoScript,             //   CREATE without the script (mpc_link.h)
     kConnectedRytm,             // (appended 2026-12-24)
+    kNotConnected,              // (appended 2026-12-25) the device this instance plays is not there
+    kUsbRefused,                //   it is, but got no USB stream while others run (bridge.h, refused())
     kNumMsg
 };
 
@@ -91,9 +95,15 @@ inline std::string pairName(int pair, Device dev = kDigitakt2)
     return "?";
 }
 
-// dev: the device, for the messages that name it or its tracks.
-inline std::string text(Status s, Device dev = kDigitakt2)
+// dev: the device, for the messages that name it or its tracks. name, place: this unit's (unitName(), unitPlace());
+// place is empty with one device.
+inline std::string text(Status s, Device dev = kDigitakt2, const std::string& name = "", const std::string& place = "")
 {
+    if (!place.empty())
+    {
+        if (s.msg == kConnected || s.msg == kConnectedDt1 || s.msg == kConnectedRytm) return "Connected: " + name + " " + place;
+        if (s.msg == kAudioOnly) return name + " " + place + ": audio only";
+    }
     switch (s.msg)
     {
         case kStopped: return "Not running";
@@ -114,6 +124,8 @@ inline std::string text(Status s, Device dev = kDigitakt2)
         case kBuilt: return "Built " + std::to_string(s.pair) + (s.pair == 1 ? " track" : " tracks");
         case kBuildFailed: return "BUILD stopped after " + std::to_string(s.pair);
         case kBuildNoScript: return "BUILD needs the DT Track script";
+        case kNotConnected: return std::string(deviceName(dev)) + " not connected";
+        case kUsbRefused: return (name.empty() ? deviceName(dev) : name) + ": USB refused";
         case kMainDoubles: return "Main doubles " + pairName(s.pair, dev);
         default: return " ";
     }

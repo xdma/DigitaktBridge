@@ -62,6 +62,23 @@ int main()
               "dt1: MIDI to Track 9-16 is off, and says it is unsupported");
     }
     {
+        // Several devices (units.h): the lines name the unit and its place; without them the texts are as before.
+        using namespace dtb;
+        check(text(Status{kConnected, 0}, kDigitakt2, "Digitakt II A", "1/2") == "Connected: Digitakt II A 1/2" &&
+                  text(Status{kConnectedRytm, 0}, kRytm2, "Rytm MKII", "2/2") == "Connected: Rytm MKII 2/2" &&
+                  text(Status{kConnectedDt1, 0}, kDigitakt1, "Digitakt 1", "2/3") == "Connected: Digitakt 1 2/3",
+              "several: connected names the unit and its place");
+        check(text(Status{kAudioOnly, 0}, kDigitone2, "Digitone II", "1/2") == "Digitone II 1/2: audio only", "several: audio only");
+        check(text(Status{kNotConnected, 0}, kRytm2) == "Rytm MKII not connected" &&
+                  text(Status{kUsbRefused, 0}, kRytm2, "Rytm MKII", "2/2") == "Rytm MKII: USB refused",
+              "several: its device is missing, or got no stream");
+        bool fit = true;
+        for (Device d : {kDigitakt1, kDigitakt2, kDigitone2, kRytm2})
+            for (int m = 0; m < kNumMsg; ++m)
+                for (int p = 0; p < 21; ++p) fit &= fits(text(Status{(Msg) m, p}, d, std::string(deviceName(d)) + " B", "2/8"));
+        check(fit, "several: every text still fits, with a letter and a place");
+    }
+    {
         using dtb::kDigitone2;
         const Status a = compute(kStreaming, false, -1, bit(1), 0, kDigitone2);
         check(a.msg == kAudioOnly && text(a, kDigitone2) == "Digitone II: audio only (beta)" && fits(text(a, kDigitone2)),

@@ -116,6 +116,7 @@ double sharedTarget(double own);
 void testSetState(State s);          // of every unit
 void testSetDevice(Device d);        // the unit at place 0 (kNoDevice: none)
 void testSetUnit(int u, Ident ident);
+void testSetRefused(int u, bool on);
 InstanceStats* testLastSlot();       // the slot of the instance made last
 #endif
 

@@ -114,9 +114,9 @@ for tab in tabs:
                       list(range(index["Pick Main"] + 1, index["Pick Main"] + 9)) +
                       list(range(index["Pick Main"], index["Pick Input"] + 1)) +
                       [index["Pick Main"], index["Pick Input"], index["Read"], index["Global"],
-                       index["Rec"], index["Rec All"], index["Rec Int"], index["Rec Pool"], index["Build"], index["Create"]])
+                       index["Rec"], index["Rec All"], index["Rec Int"], index["Rec Pool"], index["Build"], index["Create"], index["Device"]])
         check(bound == want, "MAIN: 21 source pads and 21 picks (MAIN, INPUT and 1-8 twice each: one per model), Read, "
-                             "Global, Rec, Rec All, Rec Int, Rec Pool, Build, Create as buttons")
+                             "Global, Rec, Rec All, Rec Int, Rec Pool, Build, Create, Device as buttons")
         lines = sorted(bound_param(l) for l in labels)
         check(lines == sorted([index["Status"], index["Sample"], index["Rec Line"]]), "MAIN: the status, sample and REC lines")
         at = {bound_param(b): rect(b["bounds"]["bounds"]) for b in buttons}
@@ -160,6 +160,10 @@ build = index.get("Build", -1)
 NORMAL = "IndexedEnabling/0/2/Parameter %d" % build
 BUILDING = "IndexedEnabling/1/2/Parameter %d" % build
 check(build >= 0, "Build parameter exists")
+# several devices (units.h): DEVICE shown at Devices 1 only
+devices = index.get("Devices", -1)
+SEVERAL = "IndexedEnabling/1/2/Parameter %d" % devices
+check(devices >= 0, "Devices parameter exists")
 
 
 def handles(entry):
@@ -200,6 +204,13 @@ check(handles(main_btn[index["Read"]]) == [WITH_MIDI, NOT_RYTM, NORMAL], "MAIN: 
 check(handles(main_btn[index["Create"]]) == [BUILDING] and
       rect(main_btn[index["Create"]]["bounds"]["bounds"]) == rect(main_btn[index["Read"]]["bounds"]["bounds"]),
       "MAIN: CREATE in READ's place, only in build mode")
+device_btn = main_btn[index["Device"]]
+r, above = rect(device_btn["bounds"]["bounds"]), rect(main_btn[index["Read"]]["bounds"]["bounds"])
+check(handles(device_btn) == [SEVERAL, NORMAL] and r[0] == above[0] and r[2:] == above[2:] and r[1] + r[3] + 12 == above[1],
+      "MAIN: DEVICE over READ, only with another device to switch to and not in build mode")
+clash = [e["componentData"]["name"] for e in by_tab["MAIN"][1:] if e is not device_btn and overlap(r, rect(e["bounds"]["bounds"]))]
+check(not clash, "MAIN: DEVICE overlaps nothing %s" % (clash or ""))
+check(devices not in [bound_param(e) for comps in by_tab.values() for e in comps], "Devices shown nowhere")
 
 
 def slot(tab, pname):

@@ -4,7 +4,7 @@ plugins/DTTrack/skins/, which build.py copies as is.
 
 The skin is written directly (no gen_ui): eight tabs, each a 1280 x 628 background with the title baked in
 (tools/dt_art.py), the bottom row of four knob slots (the Q-Link bank), and on MAIN the 21 source pads plus
-READ, GLOBAL, the RECORD section (REC, ALL, the drive switch, POOL, the REC line), BUILD and the status lines. BUILD turns
+READ, GLOBAL, the RECORD section (REC, ALL, the drive switch, POOL, the REC line), BUILD, DEVICE and the status lines. BUILD turns
 build mode on (mpc_link.h): the pads become the picks (in teal) and READ's place shows CREATE. What the Live III does and does not do, measured on 2026-11-25
 (docs/feasibility.md step 11): images are drawn at their native size; Labels of type "Text" are not drawn
 (every fixed text is baked into the pictures); a Label over a Button swallows the touch (pads are plain
@@ -55,6 +55,7 @@ QLINK_BOUNDS = ["8 30 1264 137", "8 181 1264 137", "8 331 1264 137", "8 458 1264
 PAD_X, PAD_Y, PAD_W, PAD_H, GAP = 44, 136, 112, 60, 12
 BUS_Y, BUS_W = 288, 186
 SWITCH_X, SWITCH_W = 1048, 120
+DEVICE_Y = PAD_Y - PAD_H - GAP   # DEVICE, over READ
 RYTM_PADS = ["BD", "SD", "RS/CP", "BT", "LT", "MT/HT", "CH/OH", "CY/CB"]   # an Analog Rytm's 8 outputs, on pads 1-8
 BUSES = [("MAIN", 0), ("DELAY", 17), ("REVERB", 18), ("CHORUS", 19), ("INPUT", 20)]
 SWITCH_GREY = "#9a9a9c"
@@ -163,7 +164,7 @@ def main():
     if len(index) != len(names):
         sys.exit("parameter names are not unique")
     needed = [n for page in KNOBS.values() for n in page] + ["Status", "Sample", "Read", "Model", "Src Main", "Src Input", "MIDI", "Global", "Rec", "Rec All", "Rec Int", "Rec Line", "Audio Only",
-                                                            "Build", "Create", "Pick Main", "Pick Input", "Rec Pool", "Rytm"]
+                                                            "Build", "Create", "Pick Main", "Pick Input", "Rec Pool", "Rytm", "Device", "Devices"]
     missing = [n for n in needed if n not in index]
     if missing:
         sys.exit("no parameter named %s in params.json" % missing)
@@ -186,6 +187,8 @@ def main():
     # Build (1 in build mode): the source pads and READ show at 0, the picks and CREATE at 1.
     normal = ["IndexedEnabling/0/2/Parameter %d" % index["Build"]]
     building = ["IndexedEnabling/1/2/Parameter %d" % index["Build"]]
+    # Devices (1 when there is another device to switch to, units.h): DEVICE shows only then.
+    several = ["IndexedEnabling/1/2/Parameter %d" % index["Devices"]]
 
     out = tempfile.mkdtemp(prefix="dttrack-skin-")
     specs = dt_art.text_specs() + ([dt_art.caption_spec("INVERT")] if into_build else [])
@@ -226,8 +229,8 @@ def main():
         comps = [image("Background", bg, "0 0 1280 628")]
         xs = KNOB_X_MAIN if name == "MAIN" else KNOB_X_PAGE
         if name == "MAIN":
-            comps += [value_label("Status", index["Status"], "340 14 820 40", 26.0, "ffffffff"),
-                      value_label("Sample", index["Sample"], "340 56 820 34", 22.0, "ff9a9a9c")]
+            comps += [value_label("Status", index["Status"], "340 14 696 40", 26.0, "ffffffff"),
+                      value_label("Sample", index["Sample"], "340 56 696 34", 22.0, "ff9a9a9c")]
             # The pads twice: the source set (normal) and BUILD's picks (build mode, teal), same places.
             for first, prefix, accent_now, mode in ((index["Src Main"], "", accent, normal),
                                                     (index["Pick Main"], "pick_", dt_art.TEAL_LIGHT, building)):
@@ -258,6 +261,10 @@ def main():
                 comps.append(button("Switch " + caption, index[pname], on, off, "%d %d %d %d" %
                                     (SWITCH_X, PAD_Y + i * (PAD_H + GAP), SWITCH_W, PAD_H),
                                     with_midi + not_rytm + normal if pname == "Read" else None))
+            # DEVICE: every tap plays the next device. A press, not a state, so it looks the same on and off.
+            png("sw_device.png", dt_art.pad(SWITCH_W, PAD_H, False, SWITCH_GREY, masks[dt_art.caption_spec("DEVICE")]))
+            comps.append(button("Switch DEVICE", index["Device"], "sw_device.png", "sw_device.png",
+                                "%d %d %d %d" % (SWITCH_X, DEVICE_Y, SWITCH_W, PAD_H), several + normal))
             # BUILD (under GLOBAL) and, in build mode, CREATE in READ's place (every tap makes the picks).
             on, off = captioned("sw_create", SWITCH_W, PAD_H, "CREATE", dt_art.YELLOW)
             comps.append(button("Switch CREATE", index["Create"], on, off, "%d %d %d %d" % (SWITCH_X, PAD_Y, SWITCH_W, PAD_H),

@@ -130,6 +130,7 @@ namespace {
 float g_silence[kRingFrames * kChannels];
 std::atomic<State> g_testState{kStopped};
 InstanceStats* g_lastSlot = nullptr;
+std::atomic<int> g_testRefused{-1};
 const bool g_testInit = (g_idents[0].store(makeIdent(kDigitakt2, "stub")), true);
 } // namespace
 InstanceStats* acquire() { return g_lastSlot = takeSlot(); }
@@ -139,8 +140,9 @@ void testSetUnit(int u, Ident ident) { g_idents[u].store(ident); newEpoch(); }
 void testSetDevice(Device d) { testSetUnit(0, makeIdent(d, "stub")); }
 InstanceStats* testLastSlot() { return g_lastSlot; }
 State bridgeState() { return g_testState.load() == kStopped ? kStopped : kSearching; }
-State state(int u) { return isPlace(u) && g_idents[u].load() ? g_testState.load() : kSearching; }
-bool refused(int) { return false; }
+State state(int u) { return refused(u) ? kError : isPlace(u) && g_idents[u].load() ? g_testState.load() : kSearching; }
+bool refused(int u) { return isPlace(u) && g_testRefused.load() == u; }
+void testSetRefused(int u, bool on) { g_testRefused.store(on ? u : -1); }
 uint32_t usbAddress(int u) { return isPlace(u) ? (uint32_t) (1 << 8 | (u + 1)) : 0; }
 const float* ring(int u) { return isPlace(u) ? g_silence : nullptr; }
 uint64_t written(int) { return 0; }

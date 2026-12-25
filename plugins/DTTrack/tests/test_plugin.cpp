@@ -569,6 +569,126 @@ void testStaysWithItsUnit()
     dtb::testSetState(dtb::kStopped);
 }
 
+// DEVICE (95), shown while there is another device to switch to (Devices, 96); the choice is saved with the project.
+void testDeviceButton()
+{
+    constexpr int kDevice = 95, kDevices = 96, kRytmIdx = 94;
+    const dtb::Ident dt2 = dtb::makeIdent(dtb::kDigitakt2, "one"), ar = dtb::makeIdent(dtb::kRytm2, "two");
+    auto show = [](Plug& p, int i) {
+        char text[64] = "";
+        p.e->dispatcher(p.e, effGetParamDisplay, i, 0, text, 0);
+        return std::string(text);
+    };
+    auto press = [](Plug& p) { p.e->setParameter(p.e, kDevice, p.e->getParameter(p.e, kDevice) >= 0.5f ? 0.0f : 1.0f); };
+    dtb::testSetState(dtb::kStreaming);
+    dtb::testSetUnit(0, dt2);
+    std::vector<uint8_t> onRytm, onDt2;
+    {
+        Plug p;
+        check(paramName(p.e, kDevice) == "Device" && paramName(p.e, kDevices) == "Devices" &&
+                  p.e->dispatcher(p.e, effCanBeAutomated, kDevice, 0, nullptr, 0) == 0 &&
+                  p.e->dispatcher(p.e, effCanBeAutomated, kDevices, 0, nullptr, 0) == 0, "device: Device and Devices, not automatable");
+        p.process(kHoldBlocks);
+        check(p.e->getParameter(p.e, kDevices) == 0.0f && show(p, kStatusIdx) == "Connected: Digitakt II", "device: one device: no button, the line as before");
+        press(p);
+        p.process(2);
+        check(show(p, kStatusIdx) == "Connected: Digitakt II" && p.e->getParameter(p.e, kDevices) == 0.0f, "device: a press with one device does nothing");
+        clearAutomate();
+        dtb::testSetUnit(1, ar);
+        p.process(2);
+        check(p.e->getParameter(p.e, kDevices) == 1.0f && g_automate[kDevices] == 1 && g_automate[kStatusIdx] == 1 &&
+                  show(p, kStatusIdx) == "Connected: Digitakt II 1/2", "device: a second one: the button shows, the line counts them");
+
+        p.sent();
+        p.midi(0x90, 60, 100);
+        p.process(1);
+        clearAutomate();
+        press(p);
+        p.process(2);
+        auto s = p.sent();
+        check(s.size() == 2 && s[0].kind == dtb::midi::kNoteOn && s[0].unit == 0 && s[1].kind == dtb::midi::kNoteOff && s[1].unit == 0 && s[1].a == 60,
+              "device: a press releases the held note on the old device, and sends the new one nothing");
+        check(show(p, kStatusIdx) == "Connected: Rytm MKII 2/2" && g_automate[kStatusIdx] >= 1 && p.e->getParameter(p.e, kRytmIdx) == 1.0f,
+              "device: the line and the pads are the Rytm's");
+        p.midi(0x90, 60, 100);
+        p.process(1);
+        s = p.sent();
+        check(s.size() == 1 && s[0].unit == 1 && s[0].a == 0, "device: notes go to the Rytm now");
+        p.process(200);
+        p.sent();
+        p.setPlain(ccIndex("f_freq"), 40, 127);
+        p.process(2);
+        s = p.sent();
+        check(s.size() == 1 && s[0].kind == dtb::midi::kCC && s[0].unit == 1, "device: and so do its knobs");
+        onRytm = saveChunk(p);
+        press(p);
+        p.process(2);
+        check(show(p, kStatusIdx) == "Connected: Digitakt II 1/2", "device: the next press goes round to the first");
+        onDt2 = saveChunk(p);
+    }
+    {
+        Plug p;
+        loadChunk(p, onRytm);
+        p.process(kHoldBlocks);
+        check(show(p, kStatusIdx) == "Connected: Rytm MKII 2/2", "device_saved: a loaded project plays its device, not the first");
+        loadChunk(p, onDt2);   // (its Device value is the other one: a load is no press)
+        p.process(kHoldBlocks);
+        check(show(p, kStatusIdx) == "Connected: Digitakt II 1/2", "device_saved: loading is no press");
+
+        loadChunk(p, onRytm);
+        dtb::testSetUnit(1, 0);
+        p.process(kHoldBlocks);
+        check(show(p, kStatusIdx) == "Rytm MKII not connected" && p.e->getParameter(p.e, kDevices) == 1.0f && p.e->getParameter(p.e, kRytmIdx) == 1.0f,
+              "device_missing: it says so and waits; DEVICE offers the other one");
+        p.sent();
+        p.midi(0x90, 60, 100);
+        p.process(2);
+        check(p.sent().empty(), "device_missing: no MIDI anywhere");
+        check(saveChunk(p).size() == onRytm.size() && dtb::testLastSlot()->want.load() == ar, "device_missing: saving keeps the choice");
+        clearAutomate();
+        dtb::testSetUnit(3, ar);
+        p.process(2);
+        check(show(p, kStatusIdx) == "Connected: Rytm MKII 2/2" && g_automate[kStatusIdx] >= 1, "device_missing: back, it plays again by itself");
+        dtb::testSetUnit(3, 0);
+        p.process(2);
+        press(p);
+        p.process(2);
+        check(show(p, kStatusIdx) == "Connected: Digitakt II" && dtb::testLastSlot()->want.load() == dt2, "device_missing: DEVICE takes the one that is there");
+    }
+    {
+        // A project from 1.4.0 or older: the extra state is the byte 1.
+        std::vector<uint8_t> old(onRytm.begin(), onRytm.end() - 9 - 4);
+        old.insert(old.end(), {1, 0, 0, 0, 1});
+        dtb::testSetUnit(1, ar);
+        Plug p;
+        loadChunk(p, old);
+        p.process(kHoldBlocks);
+        check(show(p, kStatusIdx) == "Connected: Digitakt II 1/2", "device_old_project: no choice in it: the first device");
+    }
+    {
+        // Two of one model, and one the MPC gave no stream.
+        dtb::testSetUnit(1, dtb::makeIdent(dtb::kDigitakt2, "three"));
+        Plug p, q;
+        p.process(2);
+        dtb::setWant(dtb::testLastSlot(), dtb::units().ident[1]);
+        q.process(2);
+        const std::string a = show(p, kStatusIdx), b = show(q, kStatusIdx);
+        check((a == "Connected: Digitakt II A 1/2" && b == "Connected: Digitakt II B 2/2") ||
+                  (a == "Connected: Digitakt II B 1/2" && b == "Connected: Digitakt II A 2/2"), "device: two Digitakt II: A and B");
+        dtb::testSetUnit(1, ar);
+        dtb::setWant(dtb::testLastSlot(), ar);
+        dtb::testSetRefused(1, true);
+        clearAutomate();
+        p.process(2);
+        q.process(2);
+        check(show(q, kStatusIdx) == "Rytm MKII: USB refused" && show(p, kStatusIdx) == "Connected: Digitakt II 1/2", "device: no stream for the Rytm: only its instance says so");
+        dtb::testSetRefused(1, false);
+    }
+    dtb::testSetUnit(1, 0);
+    dtb::testSetDevice(dtb::kDigitakt2);
+    dtb::testSetState(dtb::kStopped);
+}
+
 // BUILD: a new instance says it plays its source only after the MPC was told its pads, and a while later. The
 // last one's word makes the script go back to the first track, and a pad told during that change lights on the
 // first track's page (docs/feasibility.md step 16).
@@ -617,6 +737,7 @@ void testBuildOrder()
 int main()
 {
     testStaysWithItsUnit();
+    testDeviceButton();
     {
         Plug p;
         bool none = true;
