@@ -16,7 +16,7 @@ Prototype.
 
 ### Several devices
 
-Beta (1.5): tested on a computer, not yet measured on an MPC with two devices streaming.
+Beta (1.5): checked on an MPC with one Digitakt, not yet measured with two devices streaming.
 
 Connect as many supported devices as you like, each with USB CONFIG = Overbridge. DT Track opens all of them (up to
 eight). Each instance plays one: put one instance on a track for the Digitakt's kick, another for the Rytm's snare.
@@ -259,7 +259,7 @@ DT Track's status, plugins, scripts and filtered logs. Passwords from the MPC's 
 - Instances share one read timeline so they stay sample-aligned. Checked on the Mac only. Known weak spot: an
   instance added while it runs earlier in the host cycle than the ones already playing may stay one block
   (about 3 ms) behind; re-adding it fixes it. Only matters when summing correlated sources (Main plus a track).
-- Several devices at once: beta, tested on a computer only (see [Several devices](#several-devices)).
+- Several devices at once: beta, checked on an MPC with one Digitakt only (see [Several devices](#several-devices)).
 - Not done: sending audio to the Digitakt; MIDI to a Digitone II; Overbridge devices other than the Digitakt II,
   the first Digitakt, the Analog Rytm MKII and the Digitone II (Tonverk needs Overwitch's new Overbridge 3 engine).
 
