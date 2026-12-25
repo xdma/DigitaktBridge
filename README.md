@@ -17,6 +17,13 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
 - Several instances share one USB connection. The USB thread takes about 8 % of one CPU core, and each extra
   instance costs very little.
 
+> **Beta: Analog Rytm MKII.** [DT Track 1.4.0-beta.1](https://github.com/xdma/DigitaktBridge/releases/tag/v1.4.0-beta.1)
+> plays an **Analog Rytm MKII**'s Overbridge outputs (BD, SD, RS/CP, BT, LT, MT/HT, CH/OH, CY/CB, Main, Input), triggers its
+> tracks from the MPC and controls 18 of its parameters. It was built without a Rytm to test on, so it is
+> **untested** on one. Settings, limits and what to check:
+> [plugin manual](plugins/DTTrack/README.md#analog-rytm-mkii-beta). If you have one, please try it and tell me how
+> it went in [Issues](https://github.com/xdma/DigitaktBridge/issues).
+
 > **Beta: Digitone II, audio only.** [DT Track 1.2.0-beta.1](https://github.com/xdma/DigitaktBridge/releases/tag/v1.2.0-beta.1)
 > also plays a **Digitone II**'s Overbridge tracks (Main, Track 1–16, Delay, Reverb, Chorus, Input), with
 > recording. It was built without a Digitone II to test on, so it is **untested** on one, and it is **audio only**:
@@ -73,7 +80,7 @@ network as your computer, the SDK's `mpc_remote.py` (in this repository's `deps/
 the plugin for you, from the downloaded zip or from your own build:
 
 ```bash
-python3 deps/mpc-plugin-sdk/tools/mpc_remote.py <mpc-ip> add dt-track-1.3.0-beta.1-mpc.zip --drive 1
+python3 deps/mpc-plugin-sdk/tools/mpc_remote.py <mpc-ip> add dt-track-1.4.0-beta.1-mpc.zip --drive 1
 ```
 
 ```bash
@@ -139,7 +146,8 @@ Every page and control is described in the **[plugin manual](plugins/DTTrack/REA
   played on the MPC also has the USB MIDI trip on top.
 - DT Track cannot read the Digitakt's current settings, so a knob may jump the first time you turn it.
 - No audio from the MPC to the Digitakt.
-- Digitakt II and the first Digitakt support audio and MIDI. Digitone II support is audio only and untested on that device.
+- Digitakt II and the first Digitakt support audio and MIDI. Digitone II support is audio only and
+  untested on that device. Analog Rytm MKII support (audio, notes, most knobs) is untested on that device too.
 - One Digitakt at a time.
 - Recordings hold the plugin's output before MPC effects. POOL loads them into the sample pool, not onto tracks.
 - BUILD and POOL need MPC 3.11 and its Unverified Controller Scripts switch. Undoing a BUILD takes about three

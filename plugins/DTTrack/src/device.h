@@ -1,4 +1,4 @@
-// device.h - which Digitakt is on the USB port, and what that changes.
+// device.h - which device is on the USB port, and what that changes.
 //
 // DT Track works with a Digitakt II and with the first Digitakt. Everything inside the plugin
 // speaks the Digitakt II's layout: 21 Overbridge pairs (Main, Track 1-16, Delay, Reverb, Chorus,
@@ -17,6 +17,17 @@
 //   - Digitone II: Overbridge protocol 2.1 with exactly the Digitakt II's 42-channel layout
 //     (Overwitch's devices.json, pid 2868), so its frames go into the ring unchanged.
 //
+// Analog Rytm MKII (beta, 2026-12-24): never tested on a unit either, but with notes and knobs.
+//   - Overbridge: 12 channels, protocol 2 (Overwitch's devices.json, pid 2888), laid out like a
+//     Digitakt (1)'s: Main L/R, 8 mono outputs, Input L/R. So toCanonical() serves both.
+//   - 12 drum tracks on those 8 outputs: RS/CP, MT/HT, CH/OH and CY/CB share a voice and an output.
+//     An audio pad is therefore not a MIDI track (autoTrack(), kPadTrack).
+//   - Notes: 0-11 trigger tracks 1-12 (Rytm manual, appendix C). 12-59 play the ACTIVE track
+//     chromatically, whichever that is, so DT Track sends every note as the track's own trigger
+//     (triggerNote()): Transpose and pitch do nothing.
+//   - CC numbers: the MKI manual (OS 1.71, appendix C) and midi.guide's MKII table agree
+//     (cc_params.h). One LFO; no chorus. No sample names (its SysEx was never tried): none is sent.
+//
 // Pure functions, any thread.
 #pragma once
 
@@ -30,6 +41,7 @@ enum Device : int
     kDigitakt1,
     kDigitakt2,
     kDigitone2,      // audio only (beta)
+    kRytm2,          // Analog Rytm MKII (beta)
 };
 
 // No MIDI to this device: Overbridge audio only.
@@ -56,15 +68,45 @@ inline void toCanonical(const float* in, float* out)
 
 } // namespace dt1
 
-// Audio tracks: 8 on a Digitakt (1), 16 on a Digitakt II or Digitone II (or none known yet).
-inline int trackCount(Device d) { return d == kDigitakt1 ? dt1::kTracks : 16; }
+namespace ar2 {
 
-// The Overbridge pairs this Digitakt has (bit s = pair s, as in source_set.h).
-inline uint32_t pairsOf(Device d) { return d == kDigitakt1 ? dt1::kPairs : (1u << 21) - 1; }
+constexpr int kTracks = 12;
+constexpr const char* kTrackNames[kTracks] = {"BD", "SD", "RS", "CP", "BT", "LT", "MT", "HT", "CH", "OH", "CY", "CB"};
+constexpr const char* kPadNames[8] = {"BD", "SD", "RS/CP", "BT", "LT", "MT/HT", "CH/OH", "CY/CB"};
+constexpr int kPadTrack[8] = {0, 1, 2, 4, 5, 6, 8, 10};   // the (first) track of each output
+
+// The other track on this one's output, if this one is the pair's first; else -1.
+constexpr int partner(int track) { return track == 2 || track == 6 || track == 8 || track == 10 ? track + 1 : -1; }
+
+} // namespace ar2
+
+// The tracks that take MIDI (channel = track): 8 on a Digitakt (1), 12 on a Rytm, 16 on a Digitakt II or
+// Digitone II (or none known yet). On a Rytm these are more than its audio pads (see pairsOf).
+inline int trackCount(Device d) { return d == kDigitakt1 ? dt1::kTracks : d == kRytm2 ? ar2::kTracks : 16; }
+
+// The MIDI track of audio pad `pad` (0-based), for MIDI = Auto; -1: none.
+inline int autoTrack(Device d, int pad)
+{
+    if (d != kRytm2 || pad < 0) return pad;
+    return pad < 8 ? ar2::kPadTrack[pad] : -1;
+}
+
+// The one note that plays this MIDI track, or -1: notes go through as they are (pitched).
+inline int triggerNote(Device d, int track) { return d == kRytm2 && track >= 0 && track < ar2::kTracks ? track : -1; }
+
+// Does it answer the Digitakt's SysEx for sample names?
+inline bool hasSampleNames(Device d) { return d != kRytm2 && !audioOnly(d); }
+
+// 8 mono tracks and no FX returns: the screen of a Digitakt (1), and of a Rytm.
+inline bool smallLayout(Device d) { return d == kDigitakt1 || d == kRytm2; }
+
+// The Overbridge pairs this device has (bit s = pair s, as in source_set.h).
+inline uint32_t pairsOf(Device d) { return smallLayout(d) ? dt1::kPairs : (1u << 21) - 1; }
 
 inline const char* deviceName(Device d)
 {
-    return d == kDigitakt1 ? "Digitakt 1" : d == kDigitakt2 ? "Digitakt II" : d == kDigitone2 ? "Digitone II" : "Digitakt";
+    return d == kDigitakt1 ? "Digitakt 1" : d == kDigitakt2 ? "Digitakt II" : d == kDigitone2 ? "Digitone II"
+           : d == kRytm2 ? "Rytm MKII" : "Digitakt";
 }
 
 } // namespace dtb

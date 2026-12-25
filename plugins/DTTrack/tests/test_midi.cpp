@@ -45,18 +45,26 @@ int fOpen(void** h, const char*, int, int) { ++g.opens; *h = &g; return 0; }
 int fClose(void*) { ++g.closes; g.connected = false; return 0; }
 int fSetName(void*, const char*) { return 0; }
 int g_nextPort = 0;
+int g_connectedTo = -1;
+extern int g_rytm;
 int fCreatePort(void*, const char*, unsigned caps, unsigned)
 {
     // Owner-only ports: the MPC app must not be able to subscribe.
     if (caps & (alsa::kSeqCapSubsRead | alsa::kSeqCapSubsWrite)) return -1;
     return g_nextPort++;
 }
-int fConnectTo(void*, int, int client, int) { if (client != g.client) return -1; g.connected = true; return 0; }
+int fConnectTo(void*, int, int client, int) { if (client < 0 || (client != g.client && client != g_rytm)) return -1; g.connected = true; g_connectedTo = client; return 0; }
 int fConnectFrom(void*, int, int, int) { return 0; }
 int fNonblock(void*, int) { return 0; }
 // Like alsa_dl's findClient: the part matched inside the client's name (a Digitakt II's here; a
 // first Digitakt's is "Elektron Digitakt").
-int fFindClient(const char* part) { return std::strstr("Elektron Digitakt II", part) ? g.client : -1; }
+// With `rytm` >= 0 an Analog Rytm MKII is there as well, as that client.
+int g_rytm = -1;
+int fFindClient(const char* part)
+{
+    if (std::strstr("Elektron Analog Rytm MKII", part)) return g_rytm;
+    return std::strstr("Elektron Digitakt II", part) ? g.client : -1;
+}
 
 std::vector<uint8_t> reply(uint16_t seq, uint8_t opcode, const std::vector<uint8_t>& body)
 {
@@ -270,6 +278,31 @@ int main()
     clock.t += Worker::kRetryMs + 10;
     run(w, clock, 30);
     check(w.state.load() == kConnected && g.connected && w.sampleName(0, name, sizeof name), "replugged: reconnects and reads names");
+
+    // The bridge plays a Rytm: its port, even with a Digitakt plugged in too; no SysEx; then back.
+    g_rytm = 30;
+    g.sent.clear();
+    a->cc(0, 74, 1);   // meant for the Digitakt: goes there first
+    w.device.store(kRytm2);
+    run(w, clock, 1);
+    bool toOld = false;
+    for (const Sent& s : g.sent) toOld |= s.type == alsa::kSeqEvController;
+    check(toOld && g_connectedTo == 30 && w.state.load() == kConnected && !w.sampleName(0, name, sizeof name),
+          "rytm: connects to its port at once, the Digitakt's names gone");
+    g.sent.clear();
+    w.wantSamples.store(true);
+    a->noteOn(0, 0, 100);
+    run(w, clock, 300);
+    bool sysexSent = false, noteSent = false;
+    for (const Sent& s : g.sent) { sysexSent |= s.type == alsa::kSeqEvSysex; noteSent |= s.type == alsa::kSeqEvNoteOn; }
+    check(!sysexSent && noteSent, "rytm: notes go out, never SysEx");
+    g_rytm = -1;
+    clock.t += Worker::kRetryMs + 10;
+    run(w, clock, 2);
+    check(w.state.load() == kSearching, "rytm: unplugged: searching, not the Digitakt's port");
+    w.device.store(kDigitakt2);
+    run(w, clock, 150);
+    check(w.state.load() == kConnected && g_connectedTo == 24 && w.sampleName(0, name, sizeof name), "rytm: a Digitakt again: its port and names");
 
     // Ring full: dropped and counted, never blocks.
     int pushed = 0;

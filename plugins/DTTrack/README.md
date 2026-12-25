@@ -2,7 +2,8 @@
 
 Plays one Digitakt track live on an MPC track, over USB (Overbridge), so each Digitakt track can get its own
 MPC effects. Works with a Digitakt II and with the first Digitakt (see "First Digitakt" below), and, as a beta,
-plays a Digitone II's audio (see "Digitone II (beta, audio only)"). You can also play that track from the MPC (pads, keyboard, sequencer) and shape it with the Q-Links.
+works with an Analog Rytm MKII (see "Analog Rytm MKII (beta)") and plays a Digitone II's audio (see "Digitone II
+(beta, audio only)"). You can also play that track from the MPC (pads, keyboard, sequencer) and shape it with the Q-Links.
 Prototype.
 
 ## Use
@@ -45,6 +46,41 @@ What a first Digitakt changes:
 - LFO Speed and Depth go out at 128 steps (the first Digitakt sends no fine CC for them, so DT Track sends it the
   coarse value only).
 - One Digitakt at a time: with both plugged in, the audio and the MIDI may each pick a different one.
+
+### Analog Rytm MKII (beta)
+
+Audio, notes and most knobs. This is a beta: it was written without a Rytm to test on, from the channel layout
+Overwitch publishes and the CC numbers in Elektron's manual, and it has not been tried on a real unit yet.
+
+On the Rytm (menu names from the Analog Rytm MKI manual, OS 1.71; a MKII's may differ a little): SYSTEM → USB CONFIG =
+OVERBRIDGE. In the MIDI settings: tracks 1-12 on channels 1-12; INPUT FROM and OUTPUT TO = USB (or MIDI+USB);
+RECEIVE NOTES and RECEIVE CC/NRPN on; PARAM OUTPUT = CC; ENCODER DEST = INT+EXT; OUTPUT CH = track channel;
+PAD DEST = INT.
+
+- **Pads.** The Rytm sends 8 mono outputs, so MAIN shows BD, SD, RS/CP, BT, LT, MT/HT, CH/OH, CY/CB, plus MAIN and
+  INPUT. RS/CP, MT/HT, CH/OH and CY/CB share a voice and an output on the Rytm itself: they cannot get separate
+  effects.
+- **Which track MIDI goes to.** With MIDI on Auto, a shared pad plays its first track (RS, MT, CH, CY). For the
+  other one set MIDI to its track: CP = Track 4, HT = 8, OH = 10, CB = 12. The second line says which track is
+  played, and how to reach the other: "MIDI: RS (CP: MIDI Track 4)".
+- **Notes.** Every pad or key triggers the track at its own pitch, with velocity. The Rytm plays pitched notes only on its
+  currently active track, so Transpose is hidden.
+- **Knobs that work:** Tune, Start, Length (it is the Rytm's sample END, and reads "End 120"), Level; the whole FLTR
+  and AMP pages; Delay, Reverb, Drive; LFO1 Speed, Depth, Wave. SRC is the Rytm's SAMPLE page, not its SYNTH page.
+- **Hidden:** Chorus, LFO2 and LFO3 (the Rytm has one LFO per track), the LFO's destination (its CC values are not
+  published), READ and sample names.
+- BUILD names the tracks "AR BD", "AR RS/CP", ...; recordings are named "T01 BD.wav", "T03 RS_CP.wav", ...
+
+Please check, and report what you find, with the Rytm's OS version and a DT Track Diag report (MPC 3.11) or
+`/tmp/dttrack-status.txt` and `/tmp/dttrack-midi.txt`:
+
+1. The first line reads "Connected: Rytm MKII (beta)". If it reads "Connected, MIDI port not found", the audio
+   works, but the MIDI port has another name or the Rytm offers none in Overbridge mode: the report shows which.
+2. Every pad plays the right drum; no clicks or dropouts over a long session; the pads' level against MAIN (DT Track
+   adds +9 dB to everything but Main, measured on Digitakts).
+3. The MPC's pads trigger the right track, also CP, HT, OH and CB through MIDI Track 4, 8, 10, 12, and also while
+   another track is selected on the Rytm.
+4. Each knob moves the right parameter, and turning the Rytm's knob moves DT Track's.
 
 ### Digitone II (beta, audio only)
 
@@ -189,7 +225,7 @@ DT Track's status, plugins, scripts and filtered logs. Passwords from the MPC's 
   instance added while it runs earlier in the host cycle than the ones already playing may stay one block
   (about 3 ms) behind; re-adding it fixes it. Only matters when summing correlated sources (Main plus a track).
 - Not done: sending audio to the Digitakt; MIDI to a Digitone II; Overbridge devices other than the Digitakt II,
-  the first Digitakt and the Digitone II (Tonverk needs Overwitch's new Overbridge 3 engine).
+  the first Digitakt, the Analog Rytm MKII and the Digitone II (Tonverk needs Overwitch's new Overbridge 3 engine).
 
 On the MPC, `/tmp/dttrack-status.txt` (audio) and `/tmp/dttrack-midi.txt` (MIDI, sample names) show what is going on.
 

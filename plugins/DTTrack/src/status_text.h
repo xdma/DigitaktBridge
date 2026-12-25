@@ -23,13 +23,14 @@ enum Msg : int
 {
     kStopped = 0, kSearching, kStarting, kUsbError, kConnected, kNoMidiPort, kNoSource,
     kAlsoOnOther, kAlsoInMain, kMainDoubles,
-    kConnectedDt1, kNotOnDt1,   // (appended 2026-11-26: codes are append-only)
+    kConnectedDt1, kNotOnDt1,   // (appended 2026-11-26: codes are append-only) kNotOnDt1: on a Rytm too
     kAudioOnly,                 // (appended 2026-12-12) connected to an audio-only device (device.h)
     kBuildPick,                 // (appended 2026-12-18) BUILD mode: pair = how many tracks are picked
     kBuilding,                  //   a build runs: pair = tracks made so far
     kBuilt,                     //   the build ended: pair = tracks made
     kBuildFailed,               //   ... stopped early (the MPC's screen says why): pair = tracks made
     kBuildNoScript,             //   CREATE without the script (mpc_link.h)
+    kConnectedRytm,             // (appended 2026-12-24)
     kNumMsg
 };
 
@@ -69,7 +70,7 @@ inline Status compute(int bridgeState, bool midiPortUp, int midiTrack, uint32_t 
     if ((others & sources::kMain) && (mask & kInMain)) return {kAlsoInMain, lowest(mask & kInMain)};
     if (midiTrack >= 0 && !midiPortUp) return {kNoMidiPort, 0};
     if (audioOnly(dev)) return {kAudioOnly, 0};
-    return {dev == kDigitakt1 ? kConnectedDt1 : kConnected, 0};
+    return {dev == kDigitakt1 ? kConnectedDt1 : dev == kRytm2 ? kConnectedRytm : kConnected, 0};
 }
 
 inline int code(Status s) { return (int) s.msg * 32 + s.pair; }
@@ -79,8 +80,10 @@ inline Status decode(int c)
     return {(Msg) (c / 32), c % 32};
 }
 
-inline std::string pairName(int pair)
+// On a Rytm the pads are named after its outputs.
+inline std::string pairName(int pair, Device dev = kDigitakt2)
 {
+    if (dev == kRytm2 && pair >= 1 && pair <= 8) return ar2::kPadNames[pair - 1];
     static const char* kNames[] = {"Main", "Delay", "Reverb", "Chorus", "Input"};
     if (pair >= 1 && pair <= 16) return "Track " + std::to_string(pair);
     if (pair == 0) return kNames[0];
@@ -88,29 +91,30 @@ inline std::string pairName(int pair)
     return "?";
 }
 
-// dev: for kAudioOnly, which device (the only message that names one that is not a Digitakt).
+// dev: the device, for the messages that name it or its tracks.
 inline std::string text(Status s, Device dev = kDigitakt2)
 {
     switch (s.msg)
     {
         case kStopped: return "Not running";
-        case kSearching: return "Looking for Digitakt/Digitone";
+        case kSearching: return "Looking for an Elektron unit";
         case kStarting: return "Starting Overbridge...";
         case kUsbError: return "USB error: replug the device";
         case kConnected: return "Connected: Digitakt II";
         case kConnectedDt1: return "Connected: Digitakt 1";
+        case kConnectedRytm: return "Connected: Rytm MKII (beta)";
         case kAudioOnly: return std::string(deviceName(dev)) + ": audio only (beta)";
-        case kNotOnDt1: return pairName(s.pair) + ": not on Digitakt 1";
+        case kNotOnDt1: return pairName(s.pair, dev) + ": not on " + deviceName(smallLayout(dev) ? dev : kDigitakt1);
         case kNoMidiPort: return "Connected, MIDI port not found";
         case kNoSource: return "No source on";
-        case kAlsoOnOther: return pairName(s.pair) + " also on another DT";
-        case kAlsoInMain: return pairName(s.pair) + " also in a Main DT";
+        case kAlsoOnOther: return pairName(s.pair, dev) + " also on another DT";
+        case kAlsoInMain: return pairName(s.pair, dev) + " also in a Main DT";
         case kBuildPick: return "Pick tracks, then CREATE: " + std::to_string(s.pair);
         case kBuilding: return "Building tracks: " + std::to_string(s.pair) + " made";
         case kBuilt: return "Built " + std::to_string(s.pair) + (s.pair == 1 ? " track" : " tracks");
         case kBuildFailed: return "BUILD stopped after " + std::to_string(s.pair);
         case kBuildNoScript: return "BUILD needs the DT Track script";
-        case kMainDoubles: return "Main doubles " + pairName(s.pair);
+        case kMainDoubles: return "Main doubles " + pairName(s.pair, dev);
         default: return " ";
     }
 }
@@ -119,6 +123,14 @@ inline std::string text(Status s, Device dev = kDigitakt2)
 inline std::string sampleLine(int midiChoice, uint32_t mask, int midiTrack, const char* name, Device dev = kDigitakt2)
 {
     if (audioOnly(dev)) return "No MIDI: audio only";
+    if (dev == kRytm2 && midiTrack >= 0 && midiTrack < ar2::kTracks)
+    {
+        // Two tracks share an output: Auto plays the first one, and the line says how to reach the other.
+        std::string line = std::string("MIDI: ") + ar2::kTrackNames[midiTrack];
+        const int other = midiChoice == 0 ? ar2::partner(midiTrack) : -1;
+        if (other >= 0) line += std::string(" (") + ar2::kTrackNames[other] + ": MIDI Track " + std::to_string(other + 1) + ")";
+        return line;
+    }
     if (midiTrack >= 0)
     {
         std::string line = "T" + std::to_string(midiTrack + 1);

@@ -92,6 +92,25 @@ int main()
     r.allOff(s);
     check(s.got.empty(), "a note the ring dropped is not counted as held");
 
+    {
+        // Analog Rytm: every note is the track's trigger.
+        dtb::NoteRouter t;
+        Sink k;
+        t.update(3, 5, true, k, 3);
+        t.event(0x90, 60, 100, k);
+        t.event(0x90, 37, 90, k);
+        check(k.got.size() == 2 && k.got[0].ch == 3 && k.got[0].note == 3 && k.got[1].note == 3 && k.got[1].vel == 90,
+              "trigger: any note, whatever Transpose, is the track's trigger note");
+        t.event(0x80, 60, 0, k);
+        check(k.got.size() == 2, "trigger: the first pad released does not cut the second");
+        t.event(0x80, 37, 0, k);
+        check(k.got.size() == 3 && !k.got[2].on && k.got[2].note == 3, "trigger: the last one sends the note-off");
+        t.event(0x90, 60, 100, k);
+        k.got.clear();
+        t.update(3, 5, true, k);   // a Digitakt now, same channel
+        check(k.got.size() == 1 && !k.got[0].on && k.got[0].note == 3 && t.heldCount() == 0, "trigger: another device releases it");
+    }
+
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

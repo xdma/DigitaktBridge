@@ -19,6 +19,8 @@
 // (non-audio threads only, they lock).
 #pragma once
 
+#include "device.h"
+
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -55,7 +57,7 @@ private:
 };
 
 // Track names and colours for BUILD.
-std::string trackName(int source, bool digitone);
+std::string trackName(int source, Device device);
 uint32_t trackColour(int source);
 
 // ---- the protocol (one per process; tested with a fake transport) ----
@@ -77,8 +79,8 @@ public:
     bool scriptPresent() const { return scriptPresent_.load(std::memory_order_acquire); }
 
     // BUILD: start making one track per source (any order kept). Returns false if the script is not
-    // there or a build runs. digitone: names "DN 3" instead of "DT 3".
-    bool startBuild(const std::vector<int>& sources, bool digitone, double now);
+    // there or a build runs. device: names "DN 3" or "AR BD" instead of "DT 3".
+    bool startBuild(const std::vector<int>& sources, Device device, double now);
     bool building() const { return building_.load(std::memory_order_acquire); }
 
     // The source the next new instance should take (kNoSource: none). Instances whose serial is at most
@@ -129,7 +131,7 @@ private:
     std::atomic<uint32_t> progressWord_{0};   // running | result << 1 | made << 4 | total << 12
     std::atomic<double> resultAt_{-1e9};
     void store(const Progress& p);
-    bool digitone_ = false;
+    Device buildDevice_ = kNoDevice;
     int current_ = kNoSource;    // the source asked for (T sent), waiting for its instance
     double deadline_ = 0.0;
     bool waitingTemplate_ = false;
@@ -147,6 +149,6 @@ Link& link();
 extern std::atomic<bool> g_pool;
 
 // CREATE (audio thread): ask the link thread to start a build of these sources (bit s = pair s).
-void requestBuild(uint32_t sources, bool digitone);
+void requestBuild(uint32_t sources, Device device);
 
 } // namespace dtb::mpclink

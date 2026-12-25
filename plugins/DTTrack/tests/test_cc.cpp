@@ -239,6 +239,54 @@ int main()
         check(k1.got.empty(), "audio_only: no CCs to a Digitone II");
     }
 
+    {
+        // Analog Rytm MKII (manual appendix C): its numbers, its ranges, nothing for what it lacks.
+        using dtb::kRytm2;
+        Sender s2;
+        Sink k;
+        int w[kCount];
+        for (int i = 0; i < kCount; ++i) w[i] = kDefs[i].def;
+        s2.rebaseline(w);
+        for (int i = 0; i < Sender::kQuietFrames / kBlock + 2; ++i) s2.process(w, 3, kBlock, k, kRytm2);
+        check(k.got.empty(), "rytm: nothing on load");
+        auto turn = [&](const char* id, int value) {
+            k.got.clear();
+            w[index(id)] = value;
+            for (int i = 0; i < 4; ++i) s2.process(w, 3, kBlock, k, kRytm2);
+        };
+        struct { const char* id; int v, cc, out; } const sent[] = {
+            {"f_freq", 50, 74, 50}, {"f_reso", 50, 75, 50}, {"f_env", 50, 77, 50}, {"f_decay", 50, 71, 50}, {"a_attack", 50, 78, 50},
+            {"a_decay", 50, 80, 50}, {"a_pan", 50, 10, 50}, {"a_volume", 50, 7, 50}, {"s_tune", 70, 24, 70}, {"s_tune", 10, 24, 40},
+            {"s_tune", 127, 24, 88}, {"s_start", 50, 28, 50}, {"s_start", 125, 28, 120}, {"s_length", 100, 29, 100}, {"s_length", 126, 29, 120},
+            {"s_level", 50, 31, 50}, {"x_delay", 50, 82, 50}, {"x_reverb", 50, 83, 50}, {"x_drive", 50, 81, 50}, {"l1_speed", 50 << 7, 102, 50},
+            {"l1_wave", 3, 106, 3}};
+        for (const auto& t : sent)
+        {
+            turn(t.id, t.v);
+            char what[80];
+            std::snprintf(what, sizeof what, "rytm: %s %d is CC %d = %d", t.id, t.v, t.cc, t.out);
+            check(k.got.size() == 1 && k.got[0].ch == 3 && k.got[0].cc == t.cc && k.got[0].v == t.out, what);
+        }
+        turn("l1_depth", 8492);
+        check(k.got.size() == 2 && k.got[0].cc == 109 && k.got[0].v == (8492 >> 7) && k.got[1].cc == 118 && k.got[1].v == (8492 & 127),
+              "rytm: LFO depth is CC 109 then its LSB 118");
+        for (const char* id : {"x_chorus", "l1_dest", "l2_speed", "l2_depth", "l2_dest", "l2_wave", "l3_speed", "l3_depth", "l3_dest", "l3_wave"})
+        {
+            turn(id, 2);
+            check(k.got.empty() && !available(kDefs[index(id)], 2, kRytm2), id);
+        }
+        int count = 0;
+        bool synth = false;
+        for (const Def& d : kDefs) { count += d.ar.cc >= 0; synth |= d.ar.cc >= 16 && d.ar.cc <= 23; }
+        check(count == 18 && !synth, "rytm: 18 controls, none on a SYNTH page CC (16-23)");
+        for (int i = 0; i < Sender::kGuardFrames / kBlock + 2; ++i) s2.process(w, 3, kBlock, k, kRytm2);
+        int val = 0;
+        check(s2.inbound(24, 60, w, val, kRytm2) == index("s_tune") && val == 60, "rytm: inbound CC 24 is Tune");
+        check(s2.inbound(16, 60, w, val, kRytm2) == -1 && s2.inbound(105, 9, w, val, kRytm2) == -1, "rytm: SYNTH and LFO destination CCs are ignored");
+        w[index("l1_depth")] = 64 << 7;
+        check(s2.inbound(118, 5, w, val, kRytm2) == index("l1_depth") && val == ((64 << 7) | 5), "rytm: inbound LSB 118 is LFO depth's");
+    }
+
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

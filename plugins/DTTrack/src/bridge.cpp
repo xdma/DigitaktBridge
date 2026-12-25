@@ -68,6 +68,7 @@ double sharedTarget(double own) { return own; }
 #include "dt1_desc.h"
 #include "dt2_desc.h"
 #include "dn2_desc.h"
+#include "ar2_desc.h"
 #include "usb_dl.h"
 
 // ---- Pieces of Overwitch (overwitch.c / libsamplerate) the engine links to ----
@@ -163,7 +164,7 @@ size_t writeFrames(void*, const char* buf, size_t size)
             w += n;
         }
     }
-    else   // a Digitakt (1): into the Digitakt II's layout, frame by frame (device.h)
+    else   // a Digitakt (1) or a Rytm MKII (the same 12 channels): into the Digitakt II's layout, frame by frame (device.h)
         for (size_t i = 0; i < frames; ++i, ++w)
             dt1::toCanonical(src + i * outputs, g_ring + (size_t) (w % kRingFrames) * kChannels);
     g_written.store(w, std::memory_order_release);
@@ -255,9 +256,12 @@ void writeStatus(double& lastT, uint64_t& lastW)
     rename(tmp, kStatusPath);
 }
 
-// The first Digitakt II, Digitakt (1) or Digitone II (audio only) in Overbridge mode; its
-// descriptor into desc.
-bool findDevice(uint8_t& bus, uint8_t& address, const ow_device_desc*& desc)
+// The devices DT Track plays (device.h).
+struct Known { const ow_device_desc* desc; Device device; };
+const Known kKnown[] = {{&DT2_DESC, kDigitakt2}, {&DT1_DESC, kDigitakt1}, {&DN2_DESC, kDigitone2}, {&AR2_DESC, kRytm2}};
+
+// The first of them in Overbridge mode on USB.
+bool findDevice(uint8_t& bus, uint8_t& address, const Known*& known)
 {
     libusb_context* ctx = nullptr;
     if (libusb_init(&ctx)) return false;
@@ -268,10 +272,11 @@ bool findDevice(uint8_t& bus, uint8_t& address, const ow_device_desc*& desc)
     {
         libusb_device_descriptor dd;
         if (libusb_get_device_descriptor(list[i], &dd)) continue;
-        if (dd.idVendor == 0x1935 && (dd.idProduct == DT2_DESC.pid || dd.idProduct == DT1_DESC.pid
-                                      || dd.idProduct == DN2_DESC.pid))
+        if (dd.idVendor != 0x1935) continue;
+        for (const Known& k : kKnown)
         {
-            desc = dd.idProduct == DT1_DESC.pid ? &DT1_DESC : dd.idProduct == DN2_DESC.pid ? &DN2_DESC : &DT2_DESC;
+            if (dd.idProduct != k.desc->pid) continue;
+            known = &k;
             bus = libusb_get_bus_number(list[i]);
             address = libusb_get_device_address(list[i]);
             found = true;
@@ -303,22 +308,28 @@ void managerMain()
     {
         g_state.store(kSearching);
         uint8_t bus = 0, address = 0;
-        const ow_device_desc* desc = nullptr;
-        if (!findDevice(bus, address, desc))
+        const Known* known = nullptr;
+        if (!findDevice(bus, address, known))
         {
             g_live.store(kNoDevice);
-            snprintf(g_error, sizeof g_error, "Digitakt / Digitone II not found (USB CONFIG = Overbridge?)");
+            snprintf(g_error, sizeof g_error, "Digitakt / Digitone II / Rytm MKII not found (USB CONFIG = Overbridge?)");
             writeStatus(lastT, lastW);
             sleepWhileRunning(1.0);
             continue;
         }
 
-        g_device.store(desc == &DT1_DESC ? kDigitakt1 : desc == &DN2_DESC ? kDigitone2 : kDigitakt2);
+        const ow_device_desc* desc = known->desc;
+        g_device.store(known->device);
 #ifdef DTTRACK_TEST_AUDIO_ONLY
         // Test builds only (build.py --define DTTRACK_TEST_AUDIO_ONLY=1): any Digitakt plays as a
         // Digitone II (its own frames, its own layout), to see the audio-only screen and the no-MIDI
         // path on the MPC without one.
         g_device.store(kDigitone2);
+#endif
+#ifdef DTTRACK_TEST_RYTM
+        // Test builds only (--define DTTRACK_TEST_RYTM=1): any Digitakt plays as an Analog Rytm MKII, to see
+        // its screen, notes and CC numbers on the MPC without one (midi.cpp keeps the Digitakt's port).
+        g_device.store(kRytm2);
 #endif
         g_live.store(g_device.load());
         g_outputs = (int) desc->outputs;   // (the engine thread starts after this)

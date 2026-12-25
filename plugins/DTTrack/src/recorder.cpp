@@ -347,6 +347,10 @@ void runTake()
         char sample[64] = "";
         const int track = s.midiTrack.load(std::memory_order_relaxed);
         if (track >= 0 && !dtb::midi::sampleName(track, sample, sizeof sample, nullptr)) sample[0] = 0;
+        // A Rytm: the output's name ("T03 RS_CP"); it has no sample names.
+        if (device() == kRytm2)
+            for (int pad = 1; pad <= 8; ++pad)
+                if (mask == (1u << pad)) std::snprintf(sample, sizeof sample, "%s", ar2::kPadNames[pad - 1]);
         std::string name = fileName(mask, sample);
         for (int n = 2;; ++n)
         {

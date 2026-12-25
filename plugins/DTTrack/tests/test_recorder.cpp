@@ -30,6 +30,7 @@ std::atomic<bool> g_streaming{true};
 }
 namespace dtb {
 State state() { return g_streaming.load() ? kStreaming : kSearching; }
+Device device() { return kDigitakt2; }
 const float* ring() { return g_ring.data(); }
 uint64_t written() { return g_written.load(); }
 }

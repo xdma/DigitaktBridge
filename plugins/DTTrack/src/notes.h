@@ -6,6 +6,8 @@
 // Every note sent is remembered, and all of them get a note-off when the target changes
 // (Source, so the channel; Transpose), when the transport stops, on All Notes Off from the
 // MPC, and when the instance goes away: no stuck notes on the Digitakt.
+// On a Rytm every note is the track's one trigger note (device.h, triggerNote()): Transpose does nothing, and
+// the note-off goes out when the last pad held is released.
 //
 // Audio thread only. Sink: bool on(ch, note, vel), bool off(ch, note).
 #pragma once
@@ -18,13 +20,14 @@ class NoteRouter
 {
 public:
     // Before the block's events: where notes go now (channel 0..15, or -1: nowhere) and
-    // whether the transport plays. Changes release what is held.
+    // whether the transport plays. trigger: the only note to send, or -1. Changes release what is held.
     template <class Sink>
-    void update(int channel, int transpose, bool playing, Sink& sink)
+    void update(int channel, int transpose, bool playing, Sink& sink, int trigger = -1)
     {
-        if (channel != channel_ || transpose != transpose_ || (playing_ && !playing)) allOff(sink);
+        if (channel != channel_ || transpose != transpose_ || trigger != trigger_ || (playing_ && !playing)) allOff(sink);
         channel_ = channel;
         transpose_ = transpose;
+        trigger_ = trigger;
         playing_ = playing;
     }
 
@@ -35,7 +38,7 @@ public:
         const uint8_t kind = status & 0xF0;
         if (kind == 0xB0 && (d1 == 123 || d1 == 120)) { allOff(sink); return; }   // All Notes / Sound Off
         if (channel_ < 0 || (kind != 0x90 && kind != 0x80)) return;
-        const int n = d1 + transpose_;
+        const int n = trigger_ >= 0 ? trigger_ : d1 + transpose_;
         if (n < 0 || n > 127) return;
         if (kind == 0x90 && d2 > 0)
         {
@@ -43,8 +46,8 @@ public:
         }
         else if (held_[n] > 0)
         {
-            sink.off(channel_, n);
             --held_[n];
+            if (trigger_ < 0 || held_[n] == 0) sink.off(channel_, n);
         }
     }
 
@@ -70,6 +73,7 @@ public:
 private:
     int channel_ = -1;
     int transpose_ = 0;
+    int trigger_ = -1;
     bool playing_ = false;
     uint8_t held_[128] = {};
 };

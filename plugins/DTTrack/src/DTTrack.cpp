@@ -1,6 +1,7 @@
 // DT Track - one Digitakt track, live over USB (Overbridge), on an MPC track.
 // Works with a Digitakt II and with the first Digitakt (device.h: 8 mono tracks, no FX returns,
-// other CC numbers; the bridge and cc_params.h hide the differences).
+// other CC numbers; the bridge and cc_params.h hide the differences). Betas: Analog Rytm MKII, and
+// Digitone II (audio only).
 //
 // Put one instance on a plugin track for each Digitakt track you want, pick the
 // Source, and add any MPC insert effects after it. All instances share one USB
@@ -70,7 +71,8 @@ enum ParamIndex
     kFirstSrc = kAfterFrames,       // the source set: one on/off per Overbridge pair (source_set.h), touch only
     kAfterSrc = kFirstSrc + dtb::kNumSources,
     kMidi = kAfterSrc,              // which Digitakt track MIDI goes to: Auto, Off, Track 1-16
-    kModel,                         // display only: 1 with a first Digitakt (the skin hides what it lacks), else 0
+    kModel,                         // display only: 1 with a first Digitakt or a Rytm (8 mono tracks: the skin hides
+                                    // what they lack), else 0
     kGlobal,                        // GLOBAL: Volume shared with the other instances whose Global is on
     kRec,                           // REC: record this instance
     kRecAll,                        // ALL: record every live instance (linked)
@@ -83,11 +85,15 @@ enum ParamIndex
     kFirstPick,                     // build mode's picks: one per Overbridge pair, like the source set
     kAfterPick = kFirstPick + dtb::kNumSources,
     kPool = kAfterPick,             // POOL: takes go into the MPC's sample pool (linked)
+    kRytm,                          // display only: 1 with an Analog Rytm (named pads; hides what only it lacks)
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
     kNumParams
 };
+
+constexpr int kEndParam = kFirstCc + 10;   // Length (cc_params.h), a Rytm's sample END
+static_assert(dtb::cc::kDefs[10].ar.cc == 29, "Length is control 10");
 
 constexpr float kDefaultExtraMs = 4.0f;
 // Make-up gain for everything but Main (docs/feasibility.md step 13): the Overbridge track outputs come
@@ -96,6 +102,7 @@ constexpr float kDefaultExtraMs = 4.0f;
 constexpr float kMakeupDb = 9.0f;
 constexpr int kMaxNotifications = 24;     // parameter changes told to the MPC per block (Kolo's finding)
 constexpr int kClaimExtraFrames = 11025;  // BUILD: a queued source is applied this long after the load hold
+constexpr int kAppliedSayFrames = 4410;   // ... and the link is told this long after that (100 ms)
 constexpr double kBuildResultSeconds = 5.0;   // how long the status line shows a build's result
 constexpr int kLoadHoldFrames = 22050;    // after a load the MPC keeps the saved display values this long   // margin to underruns was only 2.5-3 ms at 2 ms
 
@@ -190,6 +197,7 @@ public:
             pool.automatable = false;
             addParam(pool);
         }
+        addParam(displayParam("rytm", "Rytm", 1));
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
@@ -199,7 +207,7 @@ public:
                       "the skin and tests know these indices");
         static_assert(kRec == 65 && kRecAll == 66 && kRecInt == 67 && kRecLine == 68 && kAudioOnly == 69,
                       "the skin and tests know these indices");
-        static_assert(kBuild == 70 && kCreate == 71 && kFirstPick == 72 && kPool == 93,
+        static_assert(kBuild == 70 && kCreate == 71 && kFirstPick == 72 && kPool == 93 && kRytm == 94,
                       "the skin and tests know these indices");
         static_assert(dtb::kNumSources == dtb::sources::kNumSources, "one toggle per Overbridge pair");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
@@ -231,8 +239,8 @@ public:
         dtb::link::g_recAll.leave();
         dtb::link::g_recInternal.leave();
         dtb::link::g_recPool.leave();
-        const int pending = pendingSource_.load();
-        if (pending >= 0) dtb::mpclink::link().unclaim(pending);
+        for (const int claimed : {pendingSource_.load(), unsaidSource_.load()})
+            if (claimed >= 0) dtb::mpclink::link().unclaim(claimed);
         dtb::mpclink::leave();
     }
 
@@ -260,7 +268,7 @@ public:
         ccValues(v);
         sender_.rebaseline(v);
         for (bool& p : notifyPending_) p = false;
-        shownStatus_ = shownSample_ = shownModel_ = shownAudioOnly_ = -1;   // tell the MPC both lines (and Model) again ...
+        shownStatus_ = shownSample_ = shownModel_ = shownAudioOnly_ = shownRytm_ = -1;   // tell the MPC both lines (and Model) again ...
         displayHold_ = kLoadHoldFrames;     // ... and once more after the MPC's load hold
     }
 
@@ -318,7 +326,7 @@ public:
             out = std::string("Audio only on ") + dtb::deviceName(dev);
             return true;
         }
-        if (index == kModel)   // shown by the skin only on a first Digitakt, where LFO3's knobs would be
+        if (index == kModel || index == kRytm)   // shown by the skin where the knobs a device lacks would be (LFO3, LFO2)
         {
             out = std::string("Not supported on ") + dtb::deviceName(dev);
             return true;
@@ -343,13 +351,15 @@ public:
         if (control < 0) return false;
         const dtb::cc::Def& d = dtb::cc::kDefs[control];
         char buf[16];
-        const int v = (int) std::lround(plain);
+        const int v = dtb::cc::inRange(d, (int) std::lround(plain), dev);
         if (!dtb::cc::available(d, v, dev))   // e.g. Chorus or LFO3 on a first Digitakt: nothing is sent
         {
             out = "n/a";
             return true;
         }
-        if (d.kind == dtb::cc::Kind::Bipolar) std::snprintf(buf, sizeof buf, "%d", v - 64);
+        if (dev == dtb::kRytm2 && index == kEndParam) std::snprintf(buf, sizeof buf, "End %d", v);   // (its sample END)
+        else if (dev == dtb::kRytm2 && d.kind == dtb::cc::Kind::Value) std::snprintf(buf, sizeof buf, "%d", v);
+        else if (d.kind == dtb::cc::Kind::Bipolar) std::snprintf(buf, sizeof buf, "%d", v - 64);
         else if (d.kind == dtb::cc::Kind::HiRes) std::snprintf(buf, sizeof buf, "%.1f", (v - 8192) / 128.0);
         else return false;
         out = buf;
@@ -395,9 +405,11 @@ public:
         }
 
         // Notes from the MPC track to the Digitakt track MIDI goes to.
+        dtb::midi::setDevice(dev);
         if (midi_) midi_->setChannel(channel);
         PortSink sink{midi_};
-        notes_.update(channel, getInt(kTranspose), ctx.transport.valid && ctx.transport.playing, sink);
+        notes_.update(channel, getInt(kTranspose), ctx.transport.valid && ctx.transport.playing, sink,
+                      dtb::triggerNote(dev, channel));
         for (int i = 0; i < ctx.numMidiEvents; ++i)
         {
             const mpc::MidiEvent& e = ctx.midi[i];
@@ -453,7 +465,7 @@ public:
         }
         if (displayHold_ > 0 && (displayHold_ -= n) <= 0)
         {
-            shownStatus_ = shownSample_ = shownModel_ = shownAudioOnly_ = -1;
+            shownStatus_ = shownSample_ = shownModel_ = shownAudioOnly_ = shownRytm_ = -1;
             for (int& v : toldSrc_) v = -1;
         }
         const int status = dtb::status::code(statusNow(mask, channel, dev));
@@ -462,12 +474,14 @@ public:
         // What the sample line depends on: the name (its serial) and which case it shows.
         const int midiChoice = getInt(kMidi);
         const uint32_t tracks = mask & dtb::sources::kTracks;
+        const bool sharedPad = dev == dtb::kRytm2 && midiChoice == 0 && dtb::ar2::partner(channel) >= 0;
         const uint32_t lineCase = dtb::audioOnly(dev) ? 27u
+                                  : sharedPad ? (channel == 2 ? 28u : 26u + (uint32_t) channel / 2)   // 28..31: tracks 2, 6, 8, 10
                                   : channel >= 0 ? (uint32_t) channel + 1 : midiChoice == 1 ? 17u
                                   : midiChoice >= 2 && midiChoice - 2 >= dtb::trackCount(dev)
                                     ? 19u + (uint32_t) (midiChoice - 2 - dtb::trackCount(dev))   // 19..26: one per track
                                   : (tracks & (tracks - 1)) ? 18u : 0u;
-        const int sampleKey = (int) ((serial * 32u + lineCase) & 1023u);
+        const int sampleKey = (int) (((serial + 8u * (uint32_t) dev) * 32u + lineCase) & 1023u);
         if (status != shownStatus_ && told < kMaxNotifications)
         {
             set(kStatus, (float) status);
@@ -475,12 +489,20 @@ public:
             shownStatus_ = status;
             ++told;
         }
-        const int model = dev == dtb::kDigitakt1 ? 1 : 0;   // (none known yet: the Digitakt II's full screen)
+        const int model = dtb::smallLayout(dev) ? 1 : 0;   // (none known yet: the Digitakt II's full screen)
         if (model != shownModel_ && told < kMaxNotifications)
         {
             set(kModel, (float) model);
             notifyHostParameterChanged(kModel);
             shownModel_ = model;
+            ++told;
+        }
+        const int rytm = dev == dtb::kRytm2 ? 1 : 0;
+        if (rytm != shownRytm_ && told < kMaxNotifications)
+        {
+            set(kRytm, (float) rytm);
+            notifyHostParameterChanged(kRytm);
+            shownRytm_ = rytm;
             ++told;
         }
         const int audioOnly = dtb::audioOnly(dev) ? 1 : 0;
@@ -575,7 +597,7 @@ private:
         info.name         = "DT Track";
         info.vendor       = "Shostak";
         info.uniqueId     = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);
-        info.version      = 1300;
+        info.version      = 1400;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -649,7 +671,8 @@ private:
     static int midiTrackFor(uint32_t mask, int midiChoice, dtb::Device dev)
     {
         if (dtb::audioOnly(dev)) return -1;
-        const int t = dtb::sources::midiTrack(mask, midiChoice);
+        int t = dtb::sources::midiTrack(mask, midiChoice);
+        if (midiChoice == 0) t = dtb::autoTrack(dev, t);
         return t < dtb::trackCount(dev) ? t : -1;
     }
 
@@ -673,7 +696,7 @@ private:
     //  - BUILD on: pick the device's tracks that no live instance plays yet (the user changes the picks).
     //    A loaded BUILD (a project saved in build mode) is turned off.
     //  - CREATE pressed in build mode: ask the link thread for a build of the picks, leave build mode.
-    //  - a source BUILD queued for this instance: apply it after the load hold, then tell the link.
+    //  - a source BUILD queued for this instance: apply it after the load hold, tell the MPC the pads, then the link.
     void stepBuild(uint32_t pads, dtb::Device dev, int n, int& told)
     {
         const int build = getInt(kBuild);
@@ -701,7 +724,7 @@ private:
             const uint32_t picks = pickedMask() & dtb::pairsOf(dev);
             if (build && displayHold_ <= 0 && picks)
             {
-                dtb::mpclink::requestBuild(picks, dtb::audioOnly(dev));
+                dtb::mpclink::requestBuild(picks, dev);
                 set(kBuild, 0.0f);
                 notifyHostParameterChanged(kBuild);
                 lastBuild_ = 0;
@@ -722,8 +745,16 @@ private:
             set(kSource, (float) pending);
             applyMask(1u << pending);
             for (int& v : toldSrc_) v = -1;   // tell the MPC every pad again
-            dtb::mpclink::link().applied(pending);
+            unsaidSource_.store(pending);
+            unsaidFrames_ = kAppliedSayFrames;
             pendingSource_.store(-1);
+        }
+        // Not at once: the last track's word makes the script go back to the track BUILD was pressed on, and the
+        // MPC shows pads told within about 20 ms of that on that track's page (docs/feasibility.md step 16).
+        else if (const int unsaid = unsaidSource_.load(); unsaid >= 0 && (unsaidFrames_ -= n) <= 0)
+        {
+            dtb::mpclink::link().applied(unsaid);
+            unsaidSource_.store(-1);
         }
     }
 
@@ -779,6 +810,7 @@ private:
     int shownStatus_ = -1, shownSample_ = -1;    // what the MPC was last told the text lines are
     int shownModel_ = -1;                        // ... and Model
     int shownAudioOnly_ = -1;                    // ... and Audio Only
+    int shownRytm_ = -1;                         // ... and Rytm
     int displayHold_ = 0;
     int lastRead_ = -1;
     dtb::StreamReader reader_;
@@ -797,6 +829,8 @@ private:
     bool claimTried_ = false;      // only the first state load may claim a BUILD source
     std::atomic<int> pendingSource_{-1};   // the source BUILD queued for this new instance, not applied yet
     int pendingFrames_ = 0;
+    std::atomic<int> unsaidSource_{-1};    // applied, the link not told yet
+    int unsaidFrames_ = 0;
     int lastBuild_ = -1, lastCreate_ = -1;
     int toldPick_[dtb::kNumSources] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 };
