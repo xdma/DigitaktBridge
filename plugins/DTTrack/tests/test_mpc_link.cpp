@@ -63,7 +63,10 @@ static void testCodec()
         UnitList l;
         l.ident[0] = makeIdent(kDigitakt2, "a");
         l.ident[1] = makeIdent(kRytm2, "b");
-        CHECK(trackPrefix(l, 0) == "DT" && trackPrefix(l, 1) == "AR" && trackPrefix(l, 5) == "DT" && trackPrefix(l, -1) == "DT");
+        CHECK(trackPrefix(l, 0) == "DT" && trackPrefix(l, 1) == "AR");
+        // Gone before the build starts: the usual names of the device it played.
+        CHECK(trackPrefix(l, 5).empty() && trackPrefix(l, -1).empty());
+        CHECK(trackName(1, kRytm2, trackPrefix(l, -1)) == "AR BD" && trackName(3, kDigitone2, trackPrefix(l, 5)) == "DN 3");
         l.ident[2] = makeIdent(kDigitakt1, "c");
         CHECK(trackPrefix(l, 0) == "DT2" && trackPrefix(l, 2) == "DT1" && trackPrefix(l, 1) == "AR");
         l.ident[2] = makeIdent(kRytm2, "d");

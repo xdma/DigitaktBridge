@@ -5,7 +5,7 @@
 // host cycle in which the MPC started playing and ends at the one in which it stopped. Every instance on a device
 // reads the same position in a cycle (timeline.h), so all its files are sample-aligned. Two devices' files start
 // together, but each device counts its own clock's frames: over a long take they drift apart by the difference
-// (measured between two Digitakts: about 1 ms in 50 s). A device lost during the take ends only its own files; one
+// (estimated for the two Digitakts here: about 1 ms in 50 s). A device lost during the take ends only its own files; one
 // that is not streaming at Play is left out. Each file
 // is its instance's pairs summed at its gain (take_mix.h), 48 kHz 24-bit (wav.h), on the drive drives.h
 // picks: <drive>/DT Track Recordings/<YYYY-MM-DD HH-MM-SS>/<name>.wav.

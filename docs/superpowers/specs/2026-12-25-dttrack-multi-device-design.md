@@ -66,7 +66,7 @@ then changes the unit, releases the notes and rebaselines the controls. `Status`
 
 **Recorder (`recorder.*`).** Start, end and read position per unit; one take, one folder. A take that spans devices
 prefixes its files (`DT2 T01 Kick.wav`, `AR T03 RS_CP.wav`). A lost device ends only its own files. Files start together,
-but each device has its own clock: by the earlier measurements of the two Digitakts, about 1 ms apart after 50 s.
+but each device has its own clock: estimated from short measurements of the two Digitakts, about 1 ms apart after 50 s.
 
 **BUILD, messages, report (`mpc_link.*`).** New tracks inherit the template's device through the extra state. Names tell
 similar devices apart (`DT2 3`, `DT1 3`). "Connected" and "USB connection lost" per device; one block per unit in

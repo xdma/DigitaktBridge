@@ -204,8 +204,8 @@ same position:
   in the files.
 - **Several devices** record into one take and one folder. The names then begin with the device: `DT2 T01 Kick.wav`,
   `DT1 T03.wav`, `AR T03 RS_CP.wav`, `DN T05.wav` (two of one model: `DT2A`, `DT2B`). All files start together, but each device
-  has its own clock and its files count its own samples, so two devices' files drift apart slowly: about 1 ms in
-  50 s between the author's two Digitakts. For long takes cut both at the same bar, or record in parts. A device that
+  has its own clock and its files count its own samples, so two devices' files drift apart slowly: an estimate
+  from short measurements of the author's two Digitakts is about 1 ms in 50 s. For long takes cut both at the same bar, or record in parts. A device that
   is unplugged during the take ends only its own files.
 - Arming during a take counts from the next one. Changing pads or Volume during a take is recorded.
 - Nothing armed: no work is done and nothing changes in the sound. Recording adds no latency.

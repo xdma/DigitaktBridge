@@ -132,11 +132,12 @@ inline std::string unitTag(const UnitList& units, int u)
     return tag + unitLetter(units, u);
 }
 
-// For BUILD's track names: "DT", "DN" or "AR"; the full tag ("DT2", "ARB") when another unit there would get the same.
+// For BUILD's track names: "DT", "DN" or "AR"; the full tag ("DT2", "ARB") when another unit there would get the same;
+// "" for a place without a unit (trackName() then goes by the device).
 inline std::string trackPrefix(Device d) { return d == kDigitone2 ? "DN" : d == kRytm2 ? "AR" : "DT"; }
 inline std::string trackPrefix(const UnitList& units, int u)
 {
-    if (u < 0 || u >= kMaxUnits || !units.ident[u]) return trackPrefix(kDigitakt2);
+    if (u < 0 || u >= kMaxUnits || !units.ident[u]) return "";
     const std::string mine = trackPrefix(identDevice(units.ident[u]));
     for (int v = 0; v < kMaxUnits; ++v)
         if (v != u && units.ident[v] && trackPrefix(identDevice(units.ident[v])) == mine) return unitTag(units, u);

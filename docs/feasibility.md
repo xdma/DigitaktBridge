@@ -554,8 +554,9 @@ Not measured: there is no Rytm here. A user asked for it and offered to test. Ve
   sequencer client is `16 + 4 * N`. Seen on the MPC for cards 0 and 1, not with an Elektron device plugged in.
 - **Telling two units of one model apart:** the USB serial number, or the port path when it is empty or repeated. Whether
   Elektron's serial numbers are unique is not known.
-- **Clocks.** Each device has its own 48 kHz clock. By the rates measured for the two Digitakts (steps 3 and 12) their
-  recordings drift apart by about 1 ms in 50 s.
+- **Clocks.** Each device has its own 48 kHz clock. The two Digitakts measured 48000.5 and 48001.5 Hz, each alone and
+  over a few seconds (steps 3 and 12). That is 21 ppm, or about 1 ms in 50 s between their recordings: an estimate, as
+  such short measurements scatter by more than that (48002.7 Hz over 3 s). Not measured together.
 - **Checked on the Mac:** unit tests (two rings with different clocks, MIDI kept apart, a device lost and back, old
   projects, a take over two devices), the skin tests, the host simulator.
 

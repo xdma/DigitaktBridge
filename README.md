@@ -159,8 +159,8 @@ Every page and control is described in the **[plugin manual](plugins/DTTrack/REA
 - Digitakt II and the first Digitakt support audio and MIDI. Digitone II support is audio only and
   untested on that device. Analog Rytm MKII support (audio, notes, most knobs) is untested on that device too.
 - Several devices at once is a beta: not yet measured on an MPC. An instance plays one device, not a mix of two.
-- Each device has its own clock, so recordings of two devices drift apart slowly (about 1 ms in 50 s between the
-  author's two Digitakts).
+- Each device has its own clock, so recordings of two devices drift apart slowly (an estimate from
+  short measurements of the author's two Digitakts: about 1 ms in 50 s).
 - Recordings hold the plugin's output before MPC effects. POOL loads them into the sample pool, not onto tracks.
 - BUILD and POOL need MPC 3.11 and its Unverified Controller Scripts switch. Undoing a BUILD takes about three
   Undo steps per track made.
