@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0-beta.1 (2026-12-25)
+
+- Added experimental Analog Rytm MKII support: audio of its 8 outputs, Main and Input, notes from the MPC, 18 knobs,
+  recording and BUILD. Made without a Rytm; no Analog Rytm MKII hardware verification.
+- Fixed BUILD sometimes lighting the last new track's pad on the track it was started from (the sound was right).
+- While no device is connected, the status line reads "Looking for an Elektron unit".
+
 ## 1.3.0-beta.1 (2026-12-18)
 
 - MPC OS 3.11: BUILD creates named and coloured DT Track plugin tracks with independent effects chains.
