@@ -7,6 +7,7 @@
 #include "midi.h"
 #include "bridge.h"
 #include "cc_params.h"
+#include "mpc_link.h"
 #include "mpc_vst2_abi.h"
 
 #include <cstdio>
@@ -529,6 +530,49 @@ void testSourceSet()
     }
 }
 
+// BUILD: a new instance says it plays its source only after the MPC was told its pads, and a while later. The
+// last one's word makes the script go back to the first track, and a pad told during that change lights on the
+// first track's page (docs/feasibility.md step 16).
+void testBuildOrder()
+{
+    namespace ml = dtb::mpclink;
+    Plug first;
+    first.process(400);
+    const std::vector<uint8_t> state = saveChunk(first);
+    ml::Link& l = ml::link();
+    l.received('h', "1|1.0", dtb::nowSeconds());
+    check(l.startBuild({8}, false, dtb::nowSeconds()), "build_order: started");
+    l.received('N', "", dtb::nowSeconds());
+    {
+        Plug made;
+        loadChunk(made, state);
+        int appliedAt = -1, toldAt = -1, doneAt = -1;
+        for (int b = 0; b < 600 && doneAt < 0; ++b)
+        {
+            clearAutomate();
+            made.process(1);
+            if (appliedAt < 0 && maskOf(made.e) == (1u << 8)) appliedAt = b;
+            if (appliedAt >= 0) for (int s = 0; s < kNumSrc; ++s) if (g_automate[kSrc + s]) toldAt = b;
+            l.tick(dtb::nowSeconds());
+            if (l.progress().made == 1) doneAt = b;
+        }
+        const bool order = appliedAt >= 0 && toldAt >= 0 && doneAt >= 0 && (doneAt - toldAt) * kBlock >= 2205;
+        if (!order) std::printf("      applied %d told %d done %d (blocks)\n", appliedAt, toldAt, doneAt);
+        check(order, "build_order: done is said 50 ms or more after the last pad was told");
+    }
+    // An instance closed before it said so gives its source back.
+    check(l.startBuild({5}, false, dtb::nowSeconds()), "build_order: started again");
+    l.received('N', "", dtb::nowSeconds());
+    {
+        Plug gone;
+        loadChunk(gone, state);
+        for (int b = 0; b < 600 && maskOf(gone.e) != (1u << 5); ++b) gone.process(1);
+        check(l.nextSource() == ml::kNoSource && l.building(), "build_order: taken, not said yet");
+    }
+    check(l.nextSource() == 5, "build_order: closed before saying so, the source is queued again");
+    l.received('F', "test over", dtb::nowSeconds());
+}
+
 } // namespace
 
 int main()
@@ -752,6 +796,7 @@ int main()
     testSourceSet();
     testRec();
     testGlobalVolume();
+    testBuildOrder();
     {
         // Closing a project: nine instances alive, the audio thread running, then all closed while it
         // still runs (the host stops processing first), twice (the link thread stops and starts again).

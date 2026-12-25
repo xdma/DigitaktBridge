@@ -492,6 +492,14 @@ MPC 3.11.0.12 on the Live III, first Digitakt, SDK pinned at release 1.2. Design
   only does `dlopen`, `dlclose`, `return 0` crashed with both. `src/dso_fini.cpp` now calls `__cxa_finalize` from
   the plugin's own fini; `tools/check_undefined.sh` fails a build without it. On the device: the loader exits 0,
   and New Project with a DT Track loaded ends the app cleanly ("Deactivated successfully").
+- **Wrong pad lit after a BUILD (fixed 2026-12-24).** Now and then the track BUILD was pressed on lit the pad of the last
+  track built instead of its own, though it played its own; going to another track and back cleared it. A new
+  instance reported its source applied in the same block, and told the MPC its pads a block (3 ms) later. The
+  last report ends the build, the script calls `SetCurrentTrack`, and the MPC put the new instance's pad values on the
+  page it was changing to. Measured with a build that moves the two apart (pads told after the report by 0, 0 and
+  20 ms: wrong; 50 and 300 ms: right. Report after the pads by 30, 100, 100 ms: right). Now the report waits 100 ms
+  after the source is applied (`kAppliedSayFrames`); `test_plugin` checks the order. With the fix, BUILD of 1, 1 and
+  5 tracks: the right pad each time.
 - **Open:** a resync counter jump (1 to 82) seen once during the first session, not reproduced after (Tasker
   T-2259). Not checked: the track limit with UnlimitedTracks off (the script reports a CreateTrack that adds no
   track as an error), a Digitakt II.

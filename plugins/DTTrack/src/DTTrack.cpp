@@ -96,6 +96,7 @@ constexpr float kDefaultExtraMs = 4.0f;
 constexpr float kMakeupDb = 9.0f;
 constexpr int kMaxNotifications = 24;     // parameter changes told to the MPC per block (Kolo's finding)
 constexpr int kClaimExtraFrames = 11025;  // BUILD: a queued source is applied this long after the load hold
+constexpr int kAppliedSayFrames = 4410;   // ... and the link is told this long after that (100 ms)
 constexpr double kBuildResultSeconds = 5.0;   // how long the status line shows a build's result
 constexpr int kLoadHoldFrames = 22050;    // after a load the MPC keeps the saved display values this long   // margin to underruns was only 2.5-3 ms at 2 ms
 
@@ -231,8 +232,8 @@ public:
         dtb::link::g_recAll.leave();
         dtb::link::g_recInternal.leave();
         dtb::link::g_recPool.leave();
-        const int pending = pendingSource_.load();
-        if (pending >= 0) dtb::mpclink::link().unclaim(pending);
+        for (const int claimed : {pendingSource_.load(), unsaidSource_.load()})
+            if (claimed >= 0) dtb::mpclink::link().unclaim(claimed);
         dtb::mpclink::leave();
     }
 
@@ -673,7 +674,7 @@ private:
     //  - BUILD on: pick the device's tracks that no live instance plays yet (the user changes the picks).
     //    A loaded BUILD (a project saved in build mode) is turned off.
     //  - CREATE pressed in build mode: ask the link thread for a build of the picks, leave build mode.
-    //  - a source BUILD queued for this instance: apply it after the load hold, then tell the link.
+    //  - a source BUILD queued for this instance: apply it after the load hold, tell the MPC the pads, then the link.
     void stepBuild(uint32_t pads, dtb::Device dev, int n, int& told)
     {
         const int build = getInt(kBuild);
@@ -722,8 +723,16 @@ private:
             set(kSource, (float) pending);
             applyMask(1u << pending);
             for (int& v : toldSrc_) v = -1;   // tell the MPC every pad again
-            dtb::mpclink::link().applied(pending);
+            unsaidSource_.store(pending);
+            unsaidFrames_ = kAppliedSayFrames;
             pendingSource_.store(-1);
+        }
+        // Not at once: the last track's word makes the script go back to the track BUILD was pressed on, and the
+        // MPC shows pads told within about 20 ms of that on that track's page (docs/feasibility.md step 16).
+        else if (const int unsaid = unsaidSource_.load(); unsaid >= 0 && (unsaidFrames_ -= n) <= 0)
+        {
+            dtb::mpclink::link().applied(unsaid);
+            unsaidSource_.store(-1);
         }
     }
 
@@ -797,6 +806,8 @@ private:
     bool claimTried_ = false;      // only the first state load may claim a BUILD source
     std::atomic<int> pendingSource_{-1};   // the source BUILD queued for this new instance, not applied yet
     int pendingFrames_ = 0;
+    std::atomic<int> unsaidSource_{-1};    // applied, the link not told yet
+    int unsaidFrames_ = 0;
     int lastBuild_ = -1, lastCreate_ = -1;
     int toldPick_[dtb::kNumSources] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 };
