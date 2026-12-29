@@ -72,6 +72,8 @@ int main()
     check(trackCount(kDigitone1) == 4 && pairsOf(kDigitone1) == (sources::kMain | 0x1eu | (1u << 20)), "Digitone 1: Main, Track 1-4, Input");
     check(smallLayout(kDigitone1) && !audioOnly(kDigitone1) && !hasSampleNames(kDigitone1), "Digitone 1: small screen, MIDI, no sample names");
     check(autoTrack(kDigitone1, 3) == 3 && triggerNote(kDigitone1, 3) == -1, "Digitone 1: pads are its tracks, notes keep their pitch");
+    check(makeupDb(kDigitone1) == 0.0f && makeupDb(kDigitakt1) == 9.0f && makeupDb(kDigitakt2) == 9.0f && makeupDb(kNoDevice) == 9.0f,
+          "Digitone 1: its tracks are as loud as in its Main, no make-up gain");
     check(std::string(deviceName(kDigitone1)) == "Digitone 1", "Digitone 1: its name");
 
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);

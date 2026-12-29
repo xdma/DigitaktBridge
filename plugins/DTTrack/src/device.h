@@ -133,6 +133,11 @@ inline bool smallLayout(Device d) { return d == kDigitakt1 || d == kRytm2 || d =
 // The Overbridge pairs this device has (bit s = pair s, as in source_set.h).
 inline uint32_t pairsOf(Device d) { return d == kDigitone1 ? dn1::kPairs : smallLayout(d) ? dt1::kPairs : (1u << 21) - 1; }
 
+// Make-up gain for every source but Main. A Digitakt's track outputs leave it before its master section, ~10 dB below
+// Main (docs/feasibility.md step 13: kick -15 dBFS peak, Main -5.5): +9 dB puts a kick near -6 dBFS at Volume 0 dB.
+// A Digitone (1)'s tracks are as loud as they are in its Main (step 18: one track alone 0.072 peak, Main 0.071).
+inline float makeupDb(Device d) { return d == kDigitone1 ? 0.0f : 9.0f; }
+
 inline const char* deviceName(Device d)
 {
     return d == kDigitakt1 ? "Digitakt 1" : d == kDigitakt2 ? "Digitakt II" : d == kDigitone2 ? "Digitone II"

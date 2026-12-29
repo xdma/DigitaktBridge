@@ -3,7 +3,9 @@
 // into the MPC process.
 //
 // Usage: dthost <plugin.so> <seconds> <sources> [block] [out.wav]
-//   sources: comma-separated Source indices (0 = Main, 1..16 = Track 1..16), one instance each
+//   sources: comma-separated Source indices (0 = Main, 1..16 = Track 1..16), one instance each; a "+" in front
+//            presses DEVICE once a second after the start (the next device: "1,2,+0" = tracks 1 and 2 of the first,
+//            Main of the second)
 //   block:   frames per process call at 44.1 kHz (default 256)
 //
 // Writes a 44.1 kHz float WAV with all output channels of every instance and prints process() timing.
@@ -48,7 +50,12 @@ int main(int argc, char** argv)
     const char* path = argv[1];
     const double seconds = atof(argv[2]);
     std::vector<int> sources;
-    for (char* s = strtok(argv[3], ","); s; s = strtok(nullptr, ",")) sources.push_back(atoi(s));
+    std::vector<bool> press;
+    for (char* s = strtok(argv[3], ","); s; s = strtok(nullptr, ","))
+    {
+        sources.push_back(atoi(s));   // (atoi takes the "+")
+        press.push_back(s[0] == '+');
+    }
     const int block = argc > 4 ? atoi(argv[4]) : 256;
     const char* out = argc > 5 ? argv[5] : "dthost.wav";
     const double sr = 44100.0;
@@ -98,6 +105,9 @@ int main(int argc, char** argv)
         ts.tv_nsec = (long) ((next - (double) ts.tv_sec) * 1e9);
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr);
         const int frames = (int) ((total - done) < (size_t) block ? total - done : block);
+        if (done / (size_t) sr < (done + block) / (size_t) sr && (done + block) / (size_t) sr == 1)
+            for (int i = 0; i < n; ++i)
+                if (press[i]) fx[i]->setParameter(fx[i], 95, 1.0f);   // DEVICE (DTTrack.cpp, kDevice)
         const double t0 = nowS();
         if (t0 > next + period) late++;
         for (int i = 0; i < n; ++i)
