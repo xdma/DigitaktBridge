@@ -16,7 +16,7 @@ Prototype.
 
 ### Several devices
 
-Beta (1.5): checked on an MPC with one Digitakt, not yet measured with two devices streaming.
+Beta (1.5): checked on an MPC Live III with a Digitakt II and a first Digitone playing together, 20 instances, 30 minutes.
 
 Connect as many supported devices as you like, each with USB CONFIG = Overbridge. DT Track opens all of them (up to
 eight). Each instance plays one: put one instance on a track for the Digitakt's kick, another for the Rytm's snare.
@@ -34,11 +34,11 @@ eight). Each instance plays one: put one instance on a track for the Digitakt's 
   replacement, someone else's project) is accepted, unless an instance that was saved with exactly that unit plays it.
 - **"USB refused":** the MPC gave this device no USB stream while others play. The others go on; DT Track tries again
   every 10 s. By the numbers in its USB descriptors a Digitakt II needs about 30 % of what one USB 2.0 bus allows for
-  such streams, so about three should fit. That is arithmetic, not a measurement.
+  such streams, so about three should fit. That is arithmetic: two were tried.
 - All devices play with the same latency. Volume (GLOBAL), Extra, ALL, DRIVE and POOL are shared by all instances, on
   whatever device. READ reads the sample names of this instance's device only.
 - CPU: about 8 % of one core per device.
-- Not tried by the author: a Rytm together with a Digitone II, and two units of the same model. Please report how it
+- Not tried by the author: three devices, a Rytm together with a Digitone II, and two units of the same model. Please report how it
   goes, with a DT Track Diag report.
 
 ### Digitakt settings for MIDI
@@ -274,7 +274,7 @@ DT Track's status, plugins, scripts and filtered logs. Passwords from the MPC's 
 - Instances share one read timeline so they stay sample-aligned. Checked on the Mac only. Known weak spot: an
   instance added while it runs earlier in the host cycle than the ones already playing may stay one block
   (about 3 ms) behind; re-adding it fixes it. Only matters when summing correlated sources (Main plus a track).
-- Several devices at once: beta, checked on an MPC with one Digitakt only (see [Several devices](#several-devices)).
+- Several devices at once: beta, checked on an MPC with a Digitakt II and a first Digitone (see [Several devices](#several-devices)).
 - Not done: sending audio to the Digitakt; MIDI to a Digitone II; Overbridge devices other than the Digitakt II,
   the first Digitakt, the first Digitone, the Analog Rytm MKII and the Digitone II (Tonverk needs Overwitch's new Overbridge 3 engine).
 

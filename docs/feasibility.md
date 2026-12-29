@@ -609,7 +609,17 @@ Two streams at once run on the MPC: a Digitakt II with a first Digitone, 2026-12
   - The whole MPC app takes 73 % of one core of eight: engine threads 8.2 % (Digitakt II) and 5.7 % (Digitone), MIDI 2.5 %.
   - ALL, 40.5 s: 20 files in one folder, `DN1 T01.wav` ... `DT2 T01 BD Palak.wav`. The four opened (two of each device) have
     no gap. The Digitone's files are 90 bytes (15 frames) shorter than the Digitakt's.
-  - Dima: the sound is clean, no clicks.
+  - Dima: the sound is clean, no clicks. With the +9 dB the Digitone is heard well next to the Digitakt; its MAIN pad has
+    the delay and reverb.
+  - 30 minutes with all 20: no new resync or underrun after the first seconds, both streaming in each of 183 samples, no
+    MIDI send errors.
+  - Digitone unplugged for 22 s during a take: the Digitakt II had no resync or underrun, its files run the whole 93 s with
+    no gap; the Digitone's files end at the unplugging (46.9 s) and are kept. It came back by itself, sound and MIDI.
+  - Saved, the MPC app restarted, loaded: every instance got back its device, source and MIDI channel.
+  - The same project loaded with the Digitone unplugged: its four instances read "Digitone 1 not connected", are silent and
+    send nothing (also not to the Digitakt); plugged in, they played by themselves.
+- **Not covered:** a USB hub of one's own (both were on the MPC's ports, which share its internal hub), three devices, two
+  units of one model, a first Digitakt together with another device, a reboot of the MPC between saving and loading.
 
 **The check planned before a release**, with a Digitakt II and a first Digitakt (done with a first Digitone instead):
 

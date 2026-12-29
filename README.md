@@ -20,8 +20,8 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
   instance costs very little.
 
 > **Beta: several devices at once.** DT Track 1.5.0-beta.1 plays every supported device on the MPC's USB together,
-> for example a Digitakt II with an Analog Rytm MKII. It has passed the tests on a computer, but two devices streaming at once
-> are **not yet measured on an MPC**, so how many fit on its USB is not known. Details:
+> for example a Digitakt II with an Analog Rytm MKII. The author plays a Digitakt II and a first Digitone together on an MPC
+> Live III (20 instances). Three devices, or two of the same model, are not tried yet. Details:
 > [plugin manual](plugins/DTTrack/README.md#several-devices).
 
 > **Beta: Analog Rytm MKII.** [DT Track 1.4.0-beta.1](https://github.com/xdma/DigitaktBridge/releases/tag/v1.4.0-beta.1)
@@ -158,7 +158,7 @@ Every page and control is described in the **[plugin manual](plugins/DTTrack/REA
 - Digitakt II, the first Digitakt and the first Digitone support audio and MIDI. The first Digitone sends its delay,
   reverb and chorus only inside Main, so its separate tracks come without them. Digitone II support is audio only
   (users report it works; the author has none). Analog Rytm MKII support (audio, notes, most knobs) is untested on that device too.
-- Several devices at once is a beta: checked on an MPC with one device only. An instance plays one device, not a mix of two.
+- Several devices at once is a beta: checked on an MPC with a Digitakt II and a first Digitone. An instance plays one device, not a mix of two.
 - Each device has its own clock, so recordings of two devices drift apart slowly (an estimate from
   short measurements of the author's two Digitakts: about 1 ms in 50 s).
 - Recordings hold the plugin's output before MPC effects. POOL loads them into the sample pool, not onto tracks.
