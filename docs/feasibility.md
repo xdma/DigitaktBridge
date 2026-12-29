@@ -614,12 +614,14 @@ Two streams at once run on the MPC: a Digitakt II with a first Digitone, 2026-12
   - 30 minutes with all 20: no new resync or underrun after the first seconds, both streaming in each of 183 samples, no
     MIDI send errors.
   - Digitone unplugged for 22 s during a take: the Digitakt II had no resync or underrun, its files run the whole 93 s with
-    no gap; the Digitone's files end at the unplugging (46.9 s) and are kept. It came back by itself, sound and MIDI.
+    no gap; the Digitone's files end at the unplugging (46.9 s) and are kept. (All Digitakt files of that take are silent for
+    their first 1126 frames, 23 ms, or longer: the pattern started with the MPC's Play, and every first hit lies on its 16th grid.) It came back by itself, sound and MIDI.
   - Saved, the MPC app restarted, loaded: every instance got back its device, source and MIDI channel.
   - The same project loaded with the Digitone unplugged: its four instances read "Digitone 1 not connected", are silent and
     send nothing (also not to the Digitakt); plugged in, they played by themselves.
 - **Not covered:** a USB hub of one's own (both were on the MPC's ports, which share its internal hub), three devices, two
-  units of one model, a first Digitakt together with another device, a reboot of the MPC between saving and loading.
+  units of one model, a first Digitakt together with another device, a reboot of the MPC between saving and loading, and the
+  LSBs we send for the Digitone's LFO speed and depth (unit tests only, not read off its screen).
 
 **The check planned before a release**, with a Digitakt II and a first Digitakt (done with a first Digitone instead):
 
