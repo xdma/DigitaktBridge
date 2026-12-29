@@ -132,6 +132,36 @@ int main()
         CHECK(ownSerial("000000000010") && ownSerial("000000000012") && ownSerial("DT0001") && ownSerial("10"));
     }
 
+    // The bus number is the kernel's count at boot (the MPC's port was bus 3 one day, bus 5 another): the port is the USB
+    // controller's address and the way through the hubs, without it.
+    {
+        const std::string dir = "/sys/devices/platform/";
+        CHECK(portOf(dir + "fc400000.usb/xhci-hcd.1.auto/usb5/5-1/5-1.1", "5-1.1") == "fc400000.usb 1.1");
+        CHECK(portOf(dir + "fc400000.usb/xhci-hcd.0.auto/usb3/3-1/3-1.1", "3-1.1") == "fc400000.usb 1.1");
+        CHECK(portOf(dir + "fc800000.usb/usb3/3-1", "3-1") == "fc800000.usb 1");
+        CHECK(portOf(g_root + "/3-1.1", "3-1.1") == "3-1.1");   // (no controller in the path: the name as it is)
+        CHECK(portOf("", "3-1.1") == "3-1.1");
+        auto at = [](const char* path, const char* port) {
+            return UsbUnit{kDigitakt2, 0x0b2b, 5, 5, "000000000001", path, port};
+        };
+        const Ident a = identify({at("5-1.1", "fc400000.usb 1.1")})[0];
+        CHECK(identify({at("3-1.1", "fc400000.usb 1.1")})[0] == a);
+        CHECK(identify({at("5-1.2", "fc400000.usb 1.2")})[0] != a && identify({at("5-1.1", "fc800000.usb 1.1")})[0] != a);
+        CHECK(portIdent(at("3-1.1", "fc400000.usb 1.1")) == a);   // (what the bridge uses when a serial is taken)
+        // The scan fills it in, through the folder's link.
+        const std::string real = g_root + "/fc400000.usb/xhci-hcd.1.auto/usb5/5-9";
+        for (const char* d : {"/fc400000.usb", "/fc400000.usb/xhci-hcd.1.auto", "/fc400000.usb/xhci-hcd.1.auto/usb5"}) mkdir((g_root + d).c_str(), 0755);
+        plug("fc400000.usb/xhci-hcd.1.auto/usb5/5-9", "1935", "0b2b", 5, 9, "000000000001");
+        CHECK(symlink(real.c_str(), (g_root + "/5-9").c_str()) == 0);
+        std::string port;
+        for (const UsbUnit& v : scanUsb(g_root))
+            if (v.path == "5-9") port = v.port;
+        CHECK(port == "fc400000.usb 9");
+        unlink((g_root + "/5-9").c_str());
+        unplug("fc400000.usb/xhci-hcd.1.auto/usb5/5-9");
+        for (const char* d : {"/fc400000.usb/xhci-hcd.1.auto/usb5", "/fc400000.usb/xhci-hcd.1.auto", "/fc400000.usb"}) rmdir((g_root + d).c_str());
+    }
+
     // --- who plays what ---
     const Ident dtA = makeIdent(kDigitakt2, "A"), dtB = makeIdent(kDigitakt2, "B"), dtC = makeIdent(kDigitakt2, "C");
     const Ident ar = makeIdent(kRytm2, "R"), dt1 = makeIdent(kDigitakt1, "1");

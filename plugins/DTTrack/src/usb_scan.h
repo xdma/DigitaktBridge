@@ -24,7 +24,8 @@ struct UsbUnit
     Device device = kNoDevice;
     int pid = 0;
     int bus = 0, address = 0;
-    std::string serial, path;   // path: the port ("3-1.2")
+    std::string serial, path;   // path: the folder's name ("3-1.2")
+    std::string port = "";      // portOf(): the same after every boot (empty: the path)
 };
 
 // Product ids in Overbridge mode (Overwitch's devices.json; the *_desc.h files have the same).
@@ -53,6 +54,26 @@ inline std::string readSysLine(const std::string& path)
     return s;
 }
 
+// The port a unit is in, the same after every boot. Not its folder's name: the 3 in "3-1.2" is the bus number, which
+// the kernel counts up as controllers start (the MPC's one port was 3-1.1 one day and 5-1.1 another). So: the USB
+// controller's address and the way through the hubs, "fc400000.usb 1.2". realPath: where the folder's link leads,
+// ".../fc400000.usb/xhci-hcd.1.auto/usb5/5-1/5-1.2" (the xhci-hcd number is a count too). The name if it has no
+// controller in it.
+inline std::string portOf(const std::string& realPath, const std::string& name)
+{
+    const size_t dash = name.find('-'), bus = realPath.find("/usb");
+    if (dash == std::string::npos || bus == std::string::npos) return name;
+    std::string above = realPath.substr(0, bus);
+    size_t slash = above.rfind('/');
+    if (slash != std::string::npos && above.compare(slash + 1, 8, "xhci-hcd") == 0)
+    {
+        above.resize(slash);
+        slash = above.rfind('/');
+    }
+    const std::string controller = slash == std::string::npos ? above : above.substr(slash + 1);
+    return controller.empty() ? name : controller + " " + name.substr(dash + 1);
+}
+
 // By port path, so the order does not depend on the folder's.
 inline std::vector<UsbUnit> scanUsb(const std::string& root = "/sys/bus/usb/devices")
 {
@@ -73,6 +94,11 @@ inline std::vector<UsbUnit> scanUsb(const std::string& root = "/sys/bus/usb/devi
         if (u.device == kNoDevice || u.bus <= 0 || u.address <= 0) continue;   // (gone while we read)
         u.serial = readSysLine(d + "serial");
         u.path = name;
+        if (char* real = realpath((root + "/" + name).c_str(), nullptr))
+        {
+            u.port = portOf(real, name);
+            std::free(real);
+        }
         units.push_back(u);
     }
     closedir(dir);
@@ -88,6 +114,9 @@ inline bool ownSerial(const std::string& serial)
     return digit != std::string::npos && serial.substr(digit) != "1";
 }
 
+// The identity of a unit that has no serial of its own, or shares it: its model and port.
+inline Ident portIdent(const UsbUnit& u) { return makeIdent(u.device, "port " + (u.port.empty() ? u.path : u.port)); }
+
 // Each unit's identity (units.h): its serial, or its port when that is not its own or another unit of the same model
 // has it too.
 inline std::vector<Ident> identify(const std::vector<UsbUnit>& units)
@@ -97,7 +126,7 @@ inline std::vector<Ident> identify(const std::vector<UsbUnit>& units)
     {
         int same = 0;
         for (const UsbUnit& v : units) same += v.device == u.device && v.serial == u.serial;
-        ids.push_back(makeIdent(u.device, !ownSerial(u.serial) || same > 1 ? "port " + u.path : u.serial));
+        ids.push_back(!ownSerial(u.serial) || same > 1 ? portIdent(u) : makeIdent(u.device, u.serial));
     }
     return ids;
 }

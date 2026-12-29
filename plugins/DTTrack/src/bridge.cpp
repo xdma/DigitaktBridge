@@ -548,7 +548,7 @@ void syncUnits()
         u.retryAt = 0;
         u.lastT = 0;
         u.usb.store((uint32_t) (found[k].bus << 8 | found[k].address));
-        g_idents[free].store(taken ? makeIdent(found[k].device, "port " + found[k].path) : ids[k], std::memory_order_release);
+        g_idents[free].store(taken ? portIdent(found[k]) : ids[k], std::memory_order_release);
         changed = true;
     }
     if (changed) newEpoch();
