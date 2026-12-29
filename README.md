@@ -6,14 +6,14 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
 
 - Works with the **Digitakt II** (16 stereo tracks, plus Delay, Reverb, Chorus, Main and Input) and the
   **first Digitakt** (8 mono tracks, Main and Input).
+- Works with the **first Digitone** (1.5 beta): 4 stereo synth tracks, Main and Input, with notes, chords and knobs.
 - Play the Digitakt track from the MPC's pads, keyboard and sequencer, and shape its sound with the Q-Links: the
   plugin's pages mirror the Digitakt's sections (SRC, FLTR, AMP, FX, LFO1–3).
 - Turning the Digitakt's encoders moves the plugin's knobs too.
 - **Recording**: armed instances write what they play to one WAV file each, from the MPC's Play to
   its Stop, all sample-aligned, to an external drive or the internal one. The MPC itself cannot record a plugin
   track's audio.
-- Coming next: the **Syntakt**, the **Digitone** and the **Analog Heat** (the Overbridge devices the author has
-  to test with).
+- Coming next: the **Syntakt** and the **Analog Heat** (the Overbridge devices the author has to test with).
 - **Several devices at once** (1.5 beta): each DT Track instance plays one device, chosen with DEVICE on its MAIN
   page. Two units of the same model work too.
 - All instances on a device share its one USB connection. Each device takes about 8 % of one CPU core, and each extra
@@ -33,10 +33,9 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
 
 > **Beta: Digitone II, audio only.** [DT Track 1.2.0-beta.1](https://github.com/xdma/DigitaktBridge/releases/tag/v1.2.0-beta.1)
 > also plays a **Digitone II**'s Overbridge tracks (Main, Track 1–16, Delay, Reverb, Chorus, Input), with
-> recording. It was built without a Digitone II to test on, so it is **untested** on one, and it is **audio only**:
-> no notes, knobs or sample names go to the Digitone II, and the plugin's screen says so. If you have a Digitone
-> II, please try it and tell me how it went in [Issues](https://github.com/xdma/DigitaktBridge/issues) or under
-> the video. With a Digitakt it works as 1.1.0.
+> recording. The author has no Digitone II, but users who tried it report that it works. It is **audio only**:
+> no notes, knobs or sample names go to the Digitone II, and the plugin's screen says so. Please tell me how it
+> went in [Issues](https://github.com/xdma/DigitaktBridge/issues) or under the video.
 
 Status: **prototype**. It works on the author's MPC Live III with both Digitakts, but it is young: expect rough
 edges.
@@ -156,8 +155,9 @@ Every page and control is described in the **[plugin manual](plugins/DTTrack/REA
   played on the MPC also has the USB MIDI trip on top.
 - DT Track cannot read the Digitakt's current settings, so a knob may jump the first time you turn it.
 - No audio from the MPC to the Digitakt.
-- Digitakt II and the first Digitakt support audio and MIDI. Digitone II support is audio only and
-  untested on that device. Analog Rytm MKII support (audio, notes, most knobs) is untested on that device too.
+- Digitakt II, the first Digitakt and the first Digitone support audio and MIDI. The first Digitone sends its delay,
+  reverb and chorus only inside Main, so its separate tracks come without them. Digitone II support is audio only
+  (users report it works; the author has none). Analog Rytm MKII support (audio, notes, most knobs) is untested on that device too.
 - Several devices at once is a beta: checked on an MPC with one device only. An instance plays one device, not a mix of two.
 - Each device has its own clock, so recordings of two devices drift apart slowly (an estimate from
   short measurements of the author's two Digitakts: about 1 ms in 50 s).

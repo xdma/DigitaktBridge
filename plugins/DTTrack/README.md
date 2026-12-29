@@ -2,7 +2,7 @@
 
 Plays one Digitakt track live on an MPC track, over USB (Overbridge), so each Digitakt track can get its own
 MPC effects. Works with a Digitakt II and with the first Digitakt (see "First Digitakt" below), and, as a beta,
-works with an Analog Rytm MKII (see "Analog Rytm MKII (beta)") and plays a Digitone II's audio (see "Digitone II
+works with the first Digitone (see "First Digitone (beta)") and with an Analog Rytm MKII (see "Analog Rytm MKII (beta)") and plays a Digitone II's audio (see "Digitone II
 (beta, audio only)"). You can also play that track from the MPC (pads, keyboard, sequencer) and shape it with the Q-Links.
 Prototype.
 
@@ -48,7 +48,7 @@ SETTINGS → MIDI CONFIG:
 
 | Menu | Setting | Why |
 | --- | --- | --- |
-| CHANNELS | Track N on channel N (1–16; 1–8 on a first Digitakt) | DT Track sends to the track's own channel |
+| CHANNELS | Track N on channel N (1–16; 1–8 on a first Digitakt, 1–4 on a first Digitone) | DT Track sends to the track's own channel |
 | PORT CONFIG → INPUT FROM | USB or MIDI+USB | notes and CCs arrive over USB |
 | PORT CONFIG → RECEIVE NOTES, RECEIVE CC/NRPN | ON | |
 | PORT CONFIG → OUTPUT TO | USB or MIDI+USB | so DT Track's knobs follow the Digitakt's encoders |
@@ -109,12 +109,27 @@ Please check, and report what you find, with the Rytm's OS version and a DT Trac
    another track is selected on the Rytm.
 4. Each knob moves the right parameter, and turning the Rytm's knob moves DT Track's.
 
+### First Digitone (beta)
+
+Since 1.5. Set its USB CONFIG to Overbridge and its MIDI as in the table above. Checked by the author on a Digitone.
+
+- **Pads.** MAIN shows tracks 1-4 (stereo), MAIN and INPUT.
+- **Effects.** The Digitone has no separate outputs for its delay, reverb and chorus. They are heard only in MAIN, which is
+  the whole mix, dry tracks included. So the pads 1-4 play dry: put MPC effects on them, or play MAIN in one instance
+  instead of the four tracks (both together double the dry sound).
+- **Notes.** The MPC's pads, keyboard and sequencer play the track's synth sound with velocity, chords included.
+- **Knobs that work:** the FLTR and AMP pages; Delay, Reverb, Chorus, Drive; Speed, Depth and Wave of LFO1 and LFO2. They
+  also follow the Digitone's own encoders.
+- **Hidden:** the SRC page's knobs (they are a sampler's; the Digitone's SYN pages are not mapped yet), the LFOs'
+  destinations, LFO3 (it has two), READ and sample names. The Digitone's MIDI tracks are not played.
+- BUILD names the tracks "DN 1"-"DN 4"; recordings of several devices begin with "DN1".
+
 ### Digitone II (beta, audio only)
 
 DT Track also plays a Digitone II's Overbridge audio: Main, Track 1-16, Delay, Reverb, Chorus and Input, the same
 pads as with a Digitakt II, with recording. Set the Digitone II's USB CONFIG to Overbridge. This is a beta: it
 was written without a Digitone II to test on, from the layout Overwitch publishes for it (the same as the Digitakt
-II's), and it has not been tried on a real unit yet.
+II's). Users who tried it report that it works.
 
 - Audio only: DT Track sends the Digitone II no notes, CCs or SysEx. Its sounds and CC numbers differ from the
   Digitakt's, and they need the unit on the desk to be checked.
@@ -204,7 +219,7 @@ same position:
 - One file per instance: an instance with several pads on writes them summed in one file. MPC effects are not
   in the files.
 - **Several devices** record into one take and one folder. The names then begin with the device: `DT2 T01 Kick.wav`,
-  `DT1 T03.wav`, `AR T03 RS_CP.wav`, `DN T05.wav` (two of one model: `DT2A`, `DT2B`). All files start together, but each device
+  `DT1 T03.wav`, `DN1 T02.wav`, `DN2 T05.wav`, `AR T03 RS_CP.wav` (two of one model: `DT2A`, `DT2B`). All files start together, but each device
   has its own clock and its files count its own samples, so two devices' files drift apart slowly: an estimate
   from short measurements of the author's two Digitakts is about 1 ms in 50 s. For long takes cut both at the same bar, or record in parts. A device that
   is unplugged during the take ends only its own files.
@@ -261,7 +276,7 @@ DT Track's status, plugins, scripts and filtered logs. Passwords from the MPC's 
   (about 3 ms) behind; re-adding it fixes it. Only matters when summing correlated sources (Main plus a track).
 - Several devices at once: beta, checked on an MPC with one Digitakt only (see [Several devices](#several-devices)).
 - Not done: sending audio to the Digitakt; MIDI to a Digitone II; Overbridge devices other than the Digitakt II,
-  the first Digitakt, the Analog Rytm MKII and the Digitone II (Tonverk needs Overwitch's new Overbridge 3 engine).
+  the first Digitakt, the first Digitone, the Analog Rytm MKII and the Digitone II (Tonverk needs Overwitch's new Overbridge 3 engine).
 
 On the MPC, `/tmp/dttrack-status.txt` (audio) and `/tmp/dttrack-midi.txt` (MIDI, sample names) show what is going on, with a
 block for each device.

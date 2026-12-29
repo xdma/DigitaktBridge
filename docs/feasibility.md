@@ -540,7 +540,7 @@ Not measured: there is no Rytm here. A user asked for it and offered to test. Ve
 
 ## Step 18: several devices at once, beta (2026-12-25)
 
-**Two streams at once were not measured on the MPC yet**, one device was (below). Version 1.5.0-beta.1. Design:
+Two streams at once run on the MPC: a Digitakt II with a first Digitone, 2026-12-29 (below). Version 1.5.0-beta.1. Design:
 `docs/superpowers/specs/2026-12-25-dttrack-multi-device-design.md`.
 
 - **What limited DT Track to one device** was its own code (the first device found, one ring, one clock model, one MIDI
@@ -587,7 +587,31 @@ Not measured: there is no Rytm here. A user asked for it and offered to test. Ve
     Digitakt 1". Saving such a project now would store the first Digitakt as its device; it was not saved.
   - Not covered: track 8 with signal, two devices at once, DEVICE, a Digitakt II with this version, a project loaded without its device, a USB hub.
 
-**To check on the MPC before a release**, with a Digitakt II and a first Digitakt:
+**2026-12-29: a Digitakt II and a first Digitone together**
+
+- **Raw streams first** (`dtrec`, two at once, 60 s, no plugin): no gaps, longest wait between USB callbacks about 3.8 ms,
+  6-10 % of one core each.
+- **The first Digitone** (pid 0x0B36, Overbridge protocol 2, `dn1_desc.h`): 12 channels out: Main L/R, 4 stereo tracks, Input
+  L/R. With all four tracks playing, each pair carries its own signal.
+  - Its delay, reverb and chorus are in Main only: with the tracks silent (exact zeros on their channels) Main still carries
+    a tail. Main also comes 7-8 samples after the tracks.
+  - Level: one track alone peaks at 0.072, Main at 0.071. The tracks get the +9 dB of step 13 all the same. A build without
+    it was tried: Dima heard the Digitone's four tracks get lost next to the Digitakt's sixteen.
+  - CC numbers (`cc_params.h`, `Def::dn`) were read off Dima's unit in another project and agree with the manual (OS 1.44).
+    Seen on the unit's screen after turning them on the MPC: Freq, Pan, LFO1 Wave. It sends MSB and LSB (32 above): 23/55,
+    10/42 (the LSB always 0), 28/60, 29/61, and LFO1 Wave 111 with values 0-6. We send the LSB for LFO speed and depth only.
+  - Notes and chords from the MPC's pads play its track 4 (Dima).
+- **The port path** in `/sys` begins with the USB bus number, and that number changed between two boots. The identity is
+  now the controller's address and the hub path without it (`portOf()`, `usb_scan.h`). All units here report the serial
+  `000000000001`, the Digitakt II too.
+- **In the MPC app (OS 3.11), 20 instances:** DEVICE switches between the two; BUILD made the Digitone's other three tracks
+  ("DN 4"), then the Digitakt II's other fifteen, each with its own source, channel and device.
+  - The whole MPC app takes 73 % of one core of eight: engine threads 8.2 % (Digitakt II) and 5.7 % (Digitone), MIDI 2.5 %.
+  - ALL, 40.5 s: 20 files in one folder, `DN1 T01.wav` ... `DT2 T01 BD Palak.wav`. The four opened (two of each device) have
+    no gap. The Digitone's files are 90 bytes (15 frames) shorter than the Digitakt's.
+  - Dima: the sound is clean, no clicks.
+
+**The check planned before a release**, with a Digitakt II and a first Digitakt (done with a first Digitone instead):
 
 1. Without the plugin loaded: `dtrec 60 a.wav 1` and `dtrec 60 b.wav 2` at the same time (`dtrec` lists the devices and takes the
    number as its third argument). Rates, gaps, USB errors, CPU. If two streams do not run, there is no release.
