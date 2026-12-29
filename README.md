@@ -19,37 +19,44 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
 - All instances on a device share its one USB connection. Each device takes about 8 % of one CPU core, and each extra
   instance costs very little.
 
-> **Beta: several devices at once.** DT Track 1.5.0-beta.1 plays every supported device on the MPC's USB together,
-> for example a Digitakt II with an Analog Rytm MKII. The author plays a Digitakt II and a first Digitone together on an MPC
-> Live III (20 instances). Three devices, or two of the same model, are not tried yet. Details:
-> [plugin manual](plugins/DTTrack/README.md#several-devices).
+## Newest version: 1.5.0-beta.1
 
-> **Beta: Analog Rytm MKII.** [DT Track 1.4.0-beta.1](https://github.com/xdma/DigitaktBridge/releases/tag/v1.4.0-beta.1)
-> plays an **Analog Rytm MKII**'s Overbridge outputs (BD, SD, RS/CP, BT, LT, MT/HT, CH/OH, CY/CB, Main, Input), triggers its
-> tracks from the MPC and controls 18 of its parameters. It was built without a Rytm to test on, so it is
-> **untested** on one. Settings, limits and what to check:
-> [plugin manual](plugins/DTTrack/README.md#analog-rytm-mkii-beta). If you have one, please try it and tell me how
-> it went in [Issues](https://github.com/xdma/DigitaktBridge/issues).
+[Download the MPC installer](https://github.com/xdma/DigitaktBridge/releases/download/v1.5.0-beta.1/dt-track-1.5.0-beta.1-mpc.zip)
+· [Release notes](https://github.com/xdma/DigitaktBridge/releases/tag/v1.5.0-beta.1) · [Install](#install)
 
-> **Beta: Digitone II, audio only.** [DT Track 1.2.0-beta.1](https://github.com/xdma/DigitaktBridge/releases/tag/v1.2.0-beta.1)
-> also plays a **Digitone II**'s Overbridge tracks (Main, Track 1–16, Delay, Reverb, Chorus, Input), with
-> recording. The author has no Digitone II, but users who tried it report that it works. It is **audio only**:
-> no notes, knobs or sample names go to the Digitone II, and the plugin's screen says so. Please tell me how it
-> went in [Issues](https://github.com/xdma/DigitaktBridge/issues) or under the video.
+One version for every supported device:
 
-Status: **prototype**. It works on the author's MPC Live III with both Digitakts, but it is young: expect rough
-edges.
+| Device | What works | Checked |
+| --- | --- | --- |
+| Digitakt II | audio, notes, knobs, sample names | by the author |
+| Digitakt (first) | audio, notes, knobs, sample names | by the author |
+| Digitone (first), beta | audio, notes and chords, knobs | by the author |
+| Analog Rytm MKII, beta | audio, notes, 18 knobs | by a user; the author has none |
+| Digitone II, beta | audio only | by users; the author has none |
 
-## DT Track 1.3 beta for MPC OS 3.11
+Recording works with all of them, and BUILD on MPC 3.11.
 
-- [Download the standalone MPC installer](https://github.com/xdma/DigitaktBridge/releases/download/v1.3.0-beta.1/dt-track-1.3.0-beta.1-mpc.zip)
-  · [Release notes](https://github.com/xdma/DigitaktBridge/releases/tag/v1.3.0-beta.1).
+- **Several devices at once (beta).** DT Track plays every supported device on the MPC's USB together, one per
+  instance. The author plays a Digitakt II and a first Digitone together on an MPC Live III (20 instances). Three devices, and
+  two of the same model, are not tried yet. [Details](plugins/DTTrack/README.md#several-devices).
+- **First Digitone (beta).** Its delay, reverb and chorus are heard only through MAIN.
+  [Details](plugins/DTTrack/README.md#first-digitone-beta).
+- **Analog Rytm MKII (beta).** [Settings, limits and what to check](plugins/DTTrack/README.md#analog-rytm-mkii-beta).
+- **Digitone II (beta, audio only).** No notes, knobs or sample names go to it, and the plugin's screen says so.
+  [Details](plugins/DTTrack/README.md#digitone-ii-beta-audio-only).
+
+Please tell me how it goes with your devices in [Issues](https://github.com/xdma/DigitaktBridge/issues).
+
+Status: **prototype**. It works on the author's MPC Live III, but it is young: expect rough edges.
+
+## MPC OS 3.11 features (since 1.3)
+
 - **BUILD → CREATE** makes named, coloured MPC plugin tracks for the sources you select. Sources not already
   covered are preselected; you can change the selection on the pads. Each track gets an independent effects chain.
 - **POOL** adds finished WAVs to the project's sample pool. It does not place clips on the timeline or record
   MPC insert effects.
 - A **DT Track Diagnostics** launcher and new Sounds / Track Edit artwork are included.
-- The new workflow was tested on **MPC Live III, MPC OS 3.11.0.12, and a first-generation Digitakt**. BUILD,
+- This workflow was first tested on **MPC Live III, MPC OS 3.11.0.12, and a first-generation Digitakt**. BUILD,
   POOL and the launcher are MPC 3.11 features; see [setup](#install). The
   [stable 1.1.0 release](https://github.com/xdma/DigitaktBridge/releases/tag/v1.1.0) is still available.
 
@@ -63,8 +70,8 @@ edges.
 ## Requirements
 
 - Akai MPC Live III with MPC OS 3.10.1 or later, standalone mode.
-- Elektron Digitakt II, or the first Digitakt (OS 1.53+).
-- A USB cable from the Digitakt to the MPC's **rear USB-A** port.
+- One or more of: Elektron Digitakt II, the first Digitakt (OS 1.53+), the first Digitone, Analog Rytm MKII, Digitone II.
+- A USB cable from each device to the MPC's **rear USB-A** port (one port each).
 
 ## Install
 
@@ -157,7 +164,8 @@ Every page and control is described in the **[plugin manual](plugins/DTTrack/REA
 - No audio from the MPC to the Digitakt.
 - Digitakt II, the first Digitakt and the first Digitone support audio and MIDI. The first Digitone sends its delay,
   reverb and chorus only inside Main, so its separate tracks come without them. Digitone II support is audio only
-  (users report it works; the author has none). Analog Rytm MKII support (audio, notes, most knobs) is untested on that device too.
+  (users report it works; the author has none). Analog Rytm MKII support (audio, notes, most knobs)
+  was checked by a user, not by the author.
 - Several devices at once is a beta: checked on an MPC with a Digitakt II and a first Digitone. An instance plays one device, not a mix of two.
 - Each device has its own clock, so recordings of two devices drift apart slowly (an estimate from
   short measurements of the author's two Digitakts: about 1 ms in 50 s).

@@ -506,7 +506,9 @@ MPC 3.11.0.12 on the Live III, first Digitakt, SDK pinned at release 1.2. Design
 
 ## Step 17: Analog Rytm MKII, beta (2026-12-24)
 
-Not measured: there is no Rytm here. A user asked for it and offered to test. Version 1.4.0-beta.1.
+Not measured: there is no Rytm here. A user asked for it and offered to test. Version 1.4.0-beta.1. That user reported on
+2026-12-25 (Rytm OS 1.74, MPC 3.11): connects, outputs clean, notes, REC, BUILD and knobs both ways work; the pads are about
+twice as loud as MAIN.
 
 - **Audio.** Overwitch's `res/devices.json`: pid 2888 (0x0B48), protocol 2, 12 outputs (Main L/R, BD, SD, RS/CP, BT,
   LT, MT/HT, CH/OH, CY/CB, Input L/R), 12 inputs. The outputs are laid out like a first Digitakt's, so the same

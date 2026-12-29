@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0-beta.1 (unreleased)
+## 1.5.0-beta.1 (2026-12-29)
 
 - **Several devices at once.** DT Track opens every supported device on USB. Each instance plays one of them: DEVICE
   on MAIN takes the next one. The project remembers the device; while it is missing the instance is silent and waits.

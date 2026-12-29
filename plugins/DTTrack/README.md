@@ -77,7 +77,8 @@ What a first Digitakt changes:
 ### Analog Rytm MKII (beta)
 
 Audio, notes and most knobs. This is a beta: it was written without a Rytm to test on, from the channel layout
-Overwitch publishes and the CC numbers in Elektron's manual, and it has not been tried on a real unit yet.
+Overwitch publishes and the CC numbers in Elektron's manual. A user has tried it on a real one (OS 1.74): it connects, the outputs
+are clean, and notes, knobs both ways, recording and BUILD work. The pads play about twice as loud as MAIN there.
 
 On the Rytm (menu names from the Analog Rytm MKI manual, OS 1.71; a MKII's may differ a little): SYSTEM → USB CONFIG =
 OVERBRIDGE. In the MIDI settings: tracks 1-12 on channels 1-12; INPUT FROM and OUTPUT TO = USB (or MIDI+USB);
