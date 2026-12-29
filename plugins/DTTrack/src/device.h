@@ -28,6 +28,14 @@
 //   - CC numbers: the MKI manual (OS 1.71, appendix C) and midi.guide's MKII table agree
 //     (cc_params.h). One LFO; no chorus. No sample names (its SysEx was never tried): none is sent.
 //
+// The first Digitone (2026-12-29, measured on a unit):
+//   - Overbridge: 12 channels, protocol 2 (Overwitch's devices.json, pid 2870): Main L/R, Track 1-4 STEREO, Input
+//     L/R. No Delay, Reverb or Chorus outputs. dn1::toCanonical() puts them into the ring's layout.
+//   - 4 synth tracks take notes (chords too) on MIDI channels 1-4; its MIDI tracks 5-8 drive external gear: DT Track
+//     sends nothing there.
+//   - Its own CC numbers, two LFOs, a chorus send; nothing like SRC's Tune, Start, Length, Level (cc_params.h). No
+//     sample names.
+//
 // Pure functions, any thread.
 #pragma once
 
@@ -35,13 +43,15 @@
 
 namespace dtb {
 
-enum Device : int
+enum Device : int   // (projects hold these numbers, units.h: only add at the end)
 {
     kNoDevice = 0,   // none seen yet
     kDigitakt1,
     kDigitakt2,
     kDigitone2,      // audio only (beta)
     kRytm2,          // Analog Rytm MKII (beta)
+    kDigitone1,
+    kLastDevice = kDigitone1,
 };
 
 // No MIDI to this device: Overbridge audio only.
@@ -68,6 +78,23 @@ inline void toCanonical(const float* in, float* out)
 
 } // namespace dt1
 
+namespace dn1 {
+
+constexpr int kOutputs = 12;            // Overbridge output channels
+constexpr int kTracks = 4;
+constexpr uint32_t kPairs = 0x1fu | (1u << 20);    // Main, Track 1-4, Input
+
+// One Digitone (1) frame (Main L/R, Track 1..4 L/R, Input L/R) into the Digitakt II's 42 channels.
+inline void toCanonical(const float* in, float* out)
+{
+    for (int c = 0; c < 2 + 2 * kTracks; ++c) out[c] = in[c];
+    for (int c = 2 + 2 * kTracks; c < 40; ++c) out[c] = 0.0f;
+    out[40] = in[10];
+    out[41] = in[11];
+}
+
+} // namespace dn1
+
 namespace ar2 {
 
 constexpr int kTracks = 12;
@@ -80,9 +107,12 @@ constexpr int partner(int track) { return track == 2 || track == 6 || track == 8
 
 } // namespace ar2
 
-// The tracks that take MIDI (channel = track): 8 on a Digitakt (1), 12 on a Rytm, 16 on a Digitakt II or
+// The tracks that take MIDI (channel = track): 8 on a Digitakt (1), 4 on a Digitone (1), 12 on a Rytm, 16 on a Digitakt II or
 // Digitone II (or none known yet). On a Rytm these are more than its audio pads (see pairsOf).
-inline int trackCount(Device d) { return d == kDigitakt1 ? dt1::kTracks : d == kRytm2 ? ar2::kTracks : 16; }
+inline int trackCount(Device d)
+{
+    return d == kDigitakt1 ? dt1::kTracks : d == kDigitone1 ? dn1::kTracks : d == kRytm2 ? ar2::kTracks : 16;
+}
 
 // The MIDI track of audio pad `pad` (0-based), for MIDI = Auto; -1: none.
 inline int autoTrack(Device d, int pad)
@@ -95,18 +125,18 @@ inline int autoTrack(Device d, int pad)
 inline int triggerNote(Device d, int track) { return d == kRytm2 && track >= 0 && track < ar2::kTracks ? track : -1; }
 
 // Does it answer the Digitakt's SysEx for sample names?
-inline bool hasSampleNames(Device d) { return d != kRytm2 && !audioOnly(d); }
+inline bool hasSampleNames(Device d) { return d != kRytm2 && d != kDigitone1 && !audioOnly(d); }
 
-// 8 mono tracks and no FX returns: the screen of a Digitakt (1), and of a Rytm.
-inline bool smallLayout(Device d) { return d == kDigitakt1 || d == kRytm2; }
+// 8 tracks at most and no FX returns: the screen of a Digitakt (1), a Rytm and a Digitone (1).
+inline bool smallLayout(Device d) { return d == kDigitakt1 || d == kRytm2 || d == kDigitone1; }
 
 // The Overbridge pairs this device has (bit s = pair s, as in source_set.h).
-inline uint32_t pairsOf(Device d) { return smallLayout(d) ? dt1::kPairs : (1u << 21) - 1; }
+inline uint32_t pairsOf(Device d) { return d == kDigitone1 ? dn1::kPairs : smallLayout(d) ? dt1::kPairs : (1u << 21) - 1; }
 
 inline const char* deviceName(Device d)
 {
     return d == kDigitakt1 ? "Digitakt 1" : d == kDigitakt2 ? "Digitakt II" : d == kDigitone2 ? "Digitone II"
-           : d == kRytm2 ? "Rytm MKII" : "Digitakt";
+           : d == kRytm2 ? "Rytm MKII" : d == kDigitone1 ? "Digitone 1" : "Digitakt";
 }
 
 } // namespace dtb

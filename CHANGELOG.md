@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.5.0-beta.1 (2026-12-29)
+
+- **Several devices at once.** DT Track opens every supported device on USB. Each instance plays one of them: DEVICE
+  on MAIN takes the next one. The project remembers the device; while it is missing the instance is silent and waits.
+- Two units of the same model work side by side ("Digitakt II A", "Digitakt II B").
+- Notes, knobs and sample names go to the instance's own device, found by its USB address.
+- One take records all devices. File names then begin with the device ("DT2 T01 Kick", "AR T03 RS_CP"). A device lost
+  during a take ends only its own files.
+- BUILD names tell similar devices apart ("DT2 3", "DT1 3"). Up to 64 instances (32 before).
+- Projects saved before 1.5 play the first device found, as before.
+- **First Digitone:** 4 stereo tracks, Main and Input, notes and chords from the MPC, filter, amp, effect and LFO knobs both
+  ways, recording and BUILD. Its delay, reverb and chorus are heard only in MAIN: it has no separate outputs for them.
+- Checked on an MPC Live III with a Digitakt II and a first Digitone together: 20 instances for 30 minutes, recording, a
+  cable pulled, a project loaded without one of them. Not tried: three devices, two units of the same model.
+
 ## 1.4.0-beta.1 (2026-12-25)
 
 - Added experimental Analog Rytm MKII support: audio of its 8 outputs, Main and Input, notes from the MPC, 18 knobs,

@@ -60,6 +60,20 @@ int main()
           "Rytm: a trigger note per track; a Digitakt has none");
     check(!hasSampleNames(kRytm2) && hasSampleNames(kDigitakt1) && hasSampleNames(kDigitakt2) && hasSampleNames(kNoDevice), "Rytm: no sample names");
 
+    // The first Digitone: 4 stereo tracks between Main and Input (Overwitch's devices.json, pid 2870).
+    for (int c = 0; c < dn1::kOutputs; ++c) in[c] = (float) (c + 1);
+    for (float& x : out) x = -1.0f;
+    dn1::toCanonical(in, out);
+    bool same = true, none = true;
+    for (int c = 0; c < 10; ++c) same &= out[c] == (float) (c + 1);
+    for (int c = 10; c < 40; ++c) none &= out[c] == 0.0f;
+    check(same, "Digitone 1: Main and Tracks 1-4 L/R in pairs 0-4");
+    check(none && out[40] == 11 && out[41] == 12, "Digitone 1: Input in pair 20, the rest zero");
+    check(trackCount(kDigitone1) == 4 && pairsOf(kDigitone1) == (sources::kMain | 0x1eu | (1u << 20)), "Digitone 1: Main, Track 1-4, Input");
+    check(smallLayout(kDigitone1) && !audioOnly(kDigitone1) && !hasSampleNames(kDigitone1), "Digitone 1: small screen, MIDI, no sample names");
+    check(autoTrack(kDigitone1, 3) == 3 && triggerNote(kDigitone1, 3) == -1, "Digitone 1: pads are its tracks, notes keep their pitch");
+    check(std::string(deviceName(kDigitone1)) == "Digitone 1", "Digitone 1: its name");
+
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

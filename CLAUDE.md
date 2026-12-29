@@ -52,9 +52,13 @@ Chat in Russian. Code, comments, commits and docs in English.
 - On-device test folder: `/nvme/DigitaktBridge-probe/`. Plugin status file: `/tmp/dttrack-status.txt`.
 - Digitakt II on the MPC's rear USB-A port, USB CONFIG = Overbridge. 42 output channels at 48 kHz; the MPC runs at
   44.1 kHz. DT Track also supports the first Digitakt (Dima has one too): 12 channels, mono tracks, own CC
-  numbers (`plugins/DTTrack/src/device.h`, `docs/feasibility.md` step 12). Digitone II: audio-only beta (1.2.0-beta.1),
-  merged into `main`, untested on a Digitone II (no unit here; `docs/feasibility.md` step 15). Analog Rytm MKII: beta
+  numbers (`plugins/DTTrack/src/device.h`, `docs/feasibility.md` step 12). First Digitone (Dima has one): 4 stereo tracks,
+  notes, own CC numbers, effects only inside Main (step 18). Digitone II: audio-only beta (1.2.0-beta.1), no unit here,
+  users report it works (step 15). Analog Rytm MKII: beta
   with notes and knobs (1.4.0-beta.1), no unit here (`docs/feasibility.md` step 17).
+- Several devices at once (1.5.0-beta.1, `docs/feasibility.md` step 18): one "unit" (place 0-7, `units.h`) per device, each
+  with its own ring, clock model, timeline and MIDI connection. Checked on the MPC with a Digitakt II and a first Digitone
+  (2026-12-29); two units of one model were not.
 - **Never lower the Overbridge blocks per transfer below 24** (`bridge.h`). With 8 or 6 the Digitakt's USB audio
   crashed (host→device timeouts, then silence) and only a power cycle of the Digitakt recovered it.
 

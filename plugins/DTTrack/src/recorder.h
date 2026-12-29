@@ -1,9 +1,12 @@
 // recorder.h - REC: armed DT Track instances write what they play to one WAV file each, from the MPC's
 // Play to its Stop (docs/superpowers/specs/2026-12-03-dttrack-recording-design.md).
 //
-// A take is cut from the shared 48 kHz stream by stream frame: it starts at the read position of the
-// host cycle in which the MPC started playing and ends at the one in which it stopped. Every instance
-// reads the same position in a cycle (timeline.h), so all files of a take are sample-aligned. Each file
+// A take is cut from each device's 48 kHz stream by stream frame: it starts at the read position of the
+// host cycle in which the MPC started playing and ends at the one in which it stopped. Every instance on a device
+// reads the same position in a cycle (timeline.h), so all its files are sample-aligned. Two devices' files start
+// together, but each device counts its own clock's frames: over a long take they drift apart by the difference
+// (estimated for the two Digitakts here: about 1 ms in 50 s). A device lost during the take ends only its own files; one
+// that is not streaming at Play is left out. Each file
 // is its instance's pairs summed at its gain (take_mix.h), 48 kHz 24-bit (wav.h), on the drive drives.h
 // picks: <drive>/DT Track Recordings/<YYYY-MM-DD HH-MM-SS>/<name>.wav.
 //
@@ -27,7 +30,7 @@
 
 namespace dtb::rec {
 
-constexpr int kMaxSlots = 32;
+constexpr int kMaxSlots = 64;
 
 // One instance's side (one cache line each). The instance writes wants when it changes, and mask, gain
 // and midiTrack while it wants recording or a take runs (relaxed atomics); the rest belongs to onBlock()
@@ -40,6 +43,7 @@ struct alignas(64) Slot
     std::atomic<uint32_t> mask{0};      // the pairs it plays (bit s = Overbridge pair s)
     std::atomic<float> gain{1.0f};      // its output gain (linear)
     std::atomic<int> midiTrack{-1};     // the Digitakt track MIDI goes to (-1: none): the sample name
+    std::atomic<int> unit{-1};          // the device (place, bridge.h) its last block read
     // onBlock() only:
     bool known = false;                 // lastPlaying holds a value (no edge on an instance's first block)
     bool lastPlaying = false;
@@ -51,10 +55,11 @@ struct alignas(64) Slot
 Slot* join();
 void leave(Slot* s);
 
-// Audio thread, once per block after the reader: playing = the MPC transport plays; pos = the stream
+// Audio thread, once per block after the reader: unit = the device the reader read (-1: none); playing = the MPC
+// transport plays; pos = the stream
 // frame of this block's first sample (posValid: the reader stepped the timeline while streaming);
 // frames = host frames in the block.
-void onBlock(Slot* s, bool playing, bool posValid, double pos, int frames);
+void onBlock(Slot* s, int unit, bool playing, bool posValid, double pos, int frames);
 
 // REC's INT (any thread): record to the internal drive instead of the biggest external one.
 void setInternal(bool internal);
@@ -84,11 +89,12 @@ uint32_t lineSerial();
 std::string lineText();
 
 // A file's name (without .wav) for a source set: T01, T01+T03, Main, Delay, Reverb, Chorus, Input; the
-// sample name is added when the set is one track ("T01 Kick"). Non-portable characters become '_'.
+// sample name is added when the set is one track ("T01 Kick"). Non-portable characters become '_'. In a take of
+// several devices the files' names begin with the device's (unitTag(): "DT2 T01 Kick", "AR T03 RS_CP").
 std::string fileName(uint32_t mask, const char* sample);
 
 // Tests: stop the copy (the ring runs ahead: a gap); stop the disk thread (it falls behind); the FIFO
-// size for the next take (0: the normal 8 s); the shared read position.
+// size for the next take (0: the normal 8 s); the first device's read position.
 void testHoldCopy(bool hold);
 void testHoldDisk(bool hold);
 void testFifoFrames(int frames);

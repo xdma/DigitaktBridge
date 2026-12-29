@@ -66,7 +66,13 @@ struct SeqApi
     int (*input)(void*, void** ev) = nullptr;
     // The first client whose name contains `part` (from /proc/asound/seq/clients); -1: none.
     int (*findClient)(const char* part) = nullptr;
+    // The client of the sound card at this USB address (clientForUsb); -1: none.
+    int (*clientOnUsb)(int bus, int address) = nullptr;
 };
+
+// The kernel's sequencer client of the USB sound card at bus/address: <procRoot>/cardN/usbbus says "bus/address",
+// and card N's first MIDI device is client 16 + 4 N. -1: no such card, or no client (yet).
+int clientForUsb(const char* procRoot, int bus, int address);
 
 // dlopen("libasound.so.2"), once per process. ok = false if it or a function is missing.
 SeqApi loadAlsa();

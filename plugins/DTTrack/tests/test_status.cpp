@@ -62,6 +62,23 @@ int main()
               "dt1: MIDI to Track 9-16 is off, and says it is unsupported");
     }
     {
+        // Several devices (units.h): the lines name the unit and its place; without them the texts are as before.
+        using namespace dtb;
+        check(text(Status{kConnected, 0}, kDigitakt2, "Digitakt II A", "1/2") == "Connected: Digitakt II A 1/2" &&
+                  text(Status{kConnectedRytm, 0}, kRytm2, "Rytm MKII", "2/2") == "Connected: Rytm MKII 2/2" &&
+                  text(Status{kConnectedDt1, 0}, kDigitakt1, "Digitakt 1", "2/3") == "Connected: Digitakt 1 2/3",
+              "several: connected names the unit and its place");
+        check(text(Status{kAudioOnly, 0}, kDigitone2, "Digitone II", "1/2") == "Digitone II 1/2: audio only", "several: audio only");
+        check(text(Status{kNotConnected, 0}, kRytm2) == "Rytm MKII not connected" &&
+                  text(Status{kUsbRefused, 0}, kRytm2, "Rytm MKII", "2/2") == "Rytm MKII: USB refused",
+              "several: its device is missing, or got no stream");
+        bool fit = true;
+        for (Device d : {kDigitakt1, kDigitakt2, kDigitone2, kRytm2, kDigitone1})
+            for (int m = 0; m < kNumMsg; ++m)
+                for (int p = 0; p < 21; ++p) fit &= fits(text(Status{(Msg) m, p}, d, std::string(deviceName(d)) + " B", "2/8"));
+        check(fit, "several: every text still fits, with a letter and a place");
+    }
+    {
         using dtb::kDigitone2;
         const Status a = compute(kStreaming, false, -1, bit(1), 0, kDigitone2);
         check(a.msg == kAudioOnly && text(a, kDigitone2) == "Digitone II: audio only (beta)" && fits(text(a, kDigitone2)),
@@ -72,6 +89,22 @@ int main()
         check(sampleLine(0, bit(1), -1, nullptr, kDigitone2) == "No MIDI: audio only" &&
                   sampleLine(5, bit(1), -1, nullptr, kDigitone2) == "No MIDI: audio only",
               "audio_only: the sample line says no MIDI, whatever MIDI is set to");
+    }
+    {
+        using dtb::kDigitone1;
+        Status d = compute(kStreaming, true, 0, bit(1), 0, kDigitone1);
+        check(d.msg == kConnectedDn1 && text(d, kDigitone1) == "Connected: Digitone 1", "dn1: connected names it");
+        check(text(d, kDigitone1, "Digitone 1", "2/2") == "Connected: Digitone 1 2/2", "dn1: with its place");
+        d = compute(kStreaming, true, -1, bit(1) | bit(5), 0, kDigitone1);
+        check(text(d, kDigitone1) == "Track 5: not on Digitone 1", "dn1: Track 5 is not on it");
+        check(compute(kStreaming, true, -1, bit(0) , 0, kDigitone1).msg == kConnectedDn1, "dn1: Main is there");
+        check(sampleLine(0, bit(3), 2, nullptr, kDigitone1) == "T3" &&
+                  sampleLine(17, 0, -1, nullptr, kDigitone1) == "T16: unsupported on Digitone 1", "dn1: the MIDI line");
+        bool ok = true;
+        for (int m = 0; m < kNumMsg; ++m)
+            for (int p = 0; p < 21; ++p) ok &= fits(text(Status{(Msg) m, p}, kDigitone1));
+        for (int c = 0; c < 18; ++c) ok &= fits(sampleLine(c, bit(1), -1, nullptr, kDigitone1));
+        check(ok, "dn1: every text fits 31 bytes");
     }
     {
         using dtb::kRytm2;

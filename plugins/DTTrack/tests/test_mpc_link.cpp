@@ -57,6 +57,51 @@ static void testCodec()
 
     CHECK(trackName(3, dtb::kDigitakt2) == "DT 3" && trackName(17, dtb::kDigitakt1) == "DT Delay" && trackName(0, dtb::kDigitone2) == "DN Main" &&
           trackName(3, dtb::kRytm2) == "AR RS/CP" && trackName(20, dtb::kRytm2) == "AR Input");
+    {
+        // Several devices: the names say which one only where the usual ones would not.
+        using namespace dtb;
+        UnitList l;
+        l.ident[0] = makeIdent(kDigitakt2, "a");
+        l.ident[1] = makeIdent(kRytm2, "b");
+        CHECK(trackPrefix(l, 0) == "DT" && trackPrefix(l, 1) == "AR");
+        // Gone before the build starts: the usual names of the device it played.
+        CHECK(trackPrefix(l, 5).empty() && trackPrefix(l, -1).empty());
+        CHECK(trackName(1, kRytm2, trackPrefix(l, -1)) == "AR BD" && trackName(3, kDigitone2, trackPrefix(l, 5)) == "DN 3");
+        l.ident[2] = makeIdent(kDigitakt1, "c");
+        CHECK(trackPrefix(l, 0) == "DT2" && trackPrefix(l, 2) == "DT1" && trackPrefix(l, 1) == "AR");
+        l.ident[2] = makeIdent(kRytm2, "d");
+        CHECK(trackPrefix(l, 0) == "DT" && trackPrefix(l, 1) != trackPrefix(l, 2) && trackPrefix(l, 1).rfind("AR", 0) == 0 &&
+              trackPrefix(l, 1).size() == 3);
+        l.ident[3] = makeIdent(kDigitone1, "e");
+        CHECK(trackPrefix(l, 3) == "DN" && trackName(4, kDigitone1, trackPrefix(l, 3)) == "DN 4");
+        l.ident[4] = makeIdent(kDigitone2, "f");
+        CHECK(trackPrefix(l, 3) == "DN1" && trackPrefix(l, 4) == "DN2");
+        CHECK(trackName(3, kDigitakt2, "DT2") == "DT2 3" && trackName(3, kRytm2, "ARB") == "ARB RS/CP");
+
+        // The messages on the MPC's screen: one device as ever, several by name.
+        Announcer an;
+        bool on[kMaxUnits] = {};
+        UnitList one;
+        one.ident[0] = l.ident[0];
+        using Lines = std::vector<std::string>;
+        CHECK(an.step(one, on).empty());
+        on[0] = true;
+        CHECK(an.step(one, on) == Lines{"Connected: Digitakt II"} && an.step(one, on).empty());
+        UnitList two = one;
+        two.ident[1] = l.ident[1];
+        on[1] = true;
+        CHECK(an.step(two, on) == Lines{"Connected: Rytm MKII"});
+        on[1] = false;
+        CHECK(an.step(one, on) == Lines{"Rytm MKII: USB connection lost"});
+        on[0] = false;
+        CHECK(an.step(UnitList(), on) == Lines{"USB connection lost"} && an.step(UnitList(), on).empty());
+        // Another device at the same place between two looks.
+        on[0] = true;
+        an.step(one, on);
+        UnitList other;
+        other.ident[0] = l.ident[1];
+        CHECK(an.step(other, on) == Lines({"USB connection lost", "Connected: Rytm MKII"}));
+    }
 }
 
 static void testBuild()
@@ -107,9 +152,9 @@ static void testBuild()
     CHECK(!link.building() && link.progress().result == Link::kDone && link.progress().made == 2);
 
     // A build that gets no instance times out and says so.
-    CHECK(link.startBuild({9}, dtb::kDigitone2, 10.0));
+    CHECK(link.startBuild({9}, dtb::kDigitone2, 10.0, "DNA"));
     link.received('N', "", 10.1);
-    CHECK(script.got.back().second[0] == "DN 9");
+    CHECK(script.got.back().second[0] == "DNA 9");
     link.tick(19.0);
     CHECK(!link.building() && link.progress().result == Link::kFailed);
     CHECK(script.got.back().first == 'D' && !script.got.back().second[1].empty());

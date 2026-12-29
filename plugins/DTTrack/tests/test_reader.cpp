@@ -13,7 +13,12 @@
 
 namespace {
 
-std::vector<float> g_ring(dtb::kRingFrames * dtb::kChannels, 0.0f);
+std::vector<float> g_ring(dtb::kRingFrames * dtb::kChannels, 0.0f);    // unit 0
+std::vector<float> g_ring1(dtb::kRingFrames * dtb::kChannels, 0.0f);   // unit 1: its own frames and clock
+uint64_t g_written1 = 0;
+double g_modelFrames1 = 0.0;
+double g_rate1 = 48000.0;
+bool g_streaming1 = false;
 uint64_t g_written = 0;      // frames written so far
 double g_now = 100.0;        // seconds
 double g_modelFrames = 0.0;  // the model: g_modelFrames at g_now, rate 48000
@@ -33,19 +38,21 @@ void fill(int pair, uint64_t from, uint64_t to, Fn fn)
 } // namespace
 
 namespace dtb {
-State state() { return g_streaming ? kStreaming : kSearching; }
-const float* ring() { return g_ring.data(); }
-uint64_t written() { return g_written; }
+State state(int u) { return (u == 0 ? g_streaming : u == 1 && g_streaming1) ? kStreaming : kSearching; }
+const float* ring(int u) { return u == 0 ? g_ring.data() : u == 1 ? g_ring1.data() : nullptr; }
+uint64_t written(int u) { return u == 0 ? g_written : g_written1; }
 int g_modelFails = 0;   // the next N model reads fail (lost to the writer)
-bool model(Model& m)
+bool model(int u, Model& m)
 {
     if (g_modelFails > 0) { --g_modelFails; return false; }
-    m.time = g_now; m.frames = g_modelFrames; m.rate = kStreamRate;
+    m.time = g_now;
+    m.frames = u == 0 ? g_modelFrames : g_modelFrames1;
+    m.rate = u == 0 ? kStreamRate : g_rate1;
     return true;
 }
 double nowSeconds() { return g_now; }
-Timeline g_timeline;
-Timeline& timeline() { return g_timeline; }
+Timeline g_timelines[2];
+Timeline& timeline(int u) { return g_timelines[u]; }
 double g_maxTarget = 0.0;   // what the other (fake) instances ask for
 double sharedTarget(double own) { return own > g_maxTarget ? own : g_maxTarget; }
 } // namespace dtb
@@ -68,6 +75,8 @@ void advance(double jump = 0.0)
     g_now += dt;
     g_modelFrames += dt * dtb::kStreamRate + jump;
     g_written = (uint64_t) g_modelFrames;
+    g_modelFrames1 += dt * g_rate1;
+    g_written1 = (uint64_t) g_modelFrames1;
 }
 
 struct Rig
@@ -78,6 +87,7 @@ struct Rig
     int blocks = 0;
 
     float extra = 4.0f;
+    int unit = 0;
     dtb::InstanceStats slot;
     Rig() { reader.prepare(kBlock); }
 
@@ -99,7 +109,7 @@ struct Rig
     bool playMask(uint32_t mask)
     {
         float l[kBlock] = {}, r[kBlock] = {};
-        const bool played = reader.process(&slot, mask, l, r, kBlock, extra, &gain, 1.0f);
+        const bool played = reader.process(unit, &slot, mask, l, r, kBlock, extra, &gain, 1.0f);
         out.insert(out.end(), l, l + kBlock);
         ++blocks;
         return played;
@@ -115,7 +125,7 @@ float maxStep(const std::vector<float>& v, size_t from, size_t to)
 
 void reset()
 {
-    dtb::g_timeline.invalidate();
+    for (dtb::Timeline& t : dtb::g_timelines) t.invalidate();
     dtb::g_maxTarget = 0.0;
     dtb::g_modelFails = 0;
     std::fill(g_ring.begin(), g_ring.end(), 0.0f);
@@ -123,6 +133,11 @@ void reset()
     g_modelFrames = 20000.0;
     g_written = 20000;
     g_streaming = true;
+    std::fill(g_ring1.begin(), g_ring1.end(), 0.0f);
+    g_modelFrames1 = 700000.0;
+    g_written1 = 700000;
+    g_rate1 = 48000.0;
+    g_streaming1 = false;
 }
 
 // Source 1 (Track 1) = +1, Source 2 (Track 2) = -1, everywhere in the ring.
@@ -495,8 +510,74 @@ void testEmptyThenRejoinAligned()
     check(same, "empty_then_rejoin_aligned: back in step with the other reader");
 }
 
+// Two units, each with its own frame numbers and clock: each reader stays on its own unit's timeline, the
+// latency is the same on both, and nothing resyncs in a minute.
+void testTwoUnits()
+{
+    reset();
+    g_streaming1 = true;
+    g_rate1 = 48010.0;   // 208 ppm off the other: far more than two real units
+    fill(1, 0, dtb::kRingFrames, [](uint64_t) { return 0.25f; });
+    for (size_t f = 0; f < (size_t) dtb::kRingFrames; ++f) g_ring1[f * dtb::kChannels + 2] = g_ring1[f * dtb::kChannels + 3] = 0.75f;
+    Rig a, b, c;
+    b.unit = c.unit = 1;
+    bool same = true;
+    float worst = 0.0f;
+    const int blocks = (int) (60.0 * 44100.0 / kBlock);
+    for (int i = 0; i < blocks; ++i)
+    {
+        advance();
+        a.play(1);
+        b.play(1);
+        c.play(1);
+        same &= b.reader.lastPos() == c.reader.lastPos();
+        if (i > 1000) worst = std::fmax(worst, std::fabs(a.slot.lagFrames.load() - b.slot.lagFrames.load()));
+    }
+    check(a.out.back() == 0.25f && b.out.back() == 0.75f, "two_units: each reader plays its own unit");
+    check(same, "two_units: two readers of one unit read the same frames");
+    check(a.slot.resyncs.load() <= 1 && b.slot.resyncs.load() <= 1 && !a.slot.underruns.load() && !b.slot.underruns.load(),
+          "two_units: a minute without resyncs or underruns");
+    if (worst > 24.0f) std::printf("      worst difference in lag: %.1f frames\n", worst);
+    check(worst <= 24.0f, "two_units: the same latency on both, within half a millisecond");
+    check(a.reader.lastPos() < 600000.0 + 60 * 48000.0 && b.reader.lastPos() > 700000.0, "two_units: positions are each stream's own");
+}
+
+// DEVICE: the old unit fades out, then the new one fades in; one that is gone is left at once.
+void testUnitSwitch()
+{
+    reset();
+    g_streaming1 = true;
+    fillDc();
+    for (size_t f = 0; f < (size_t) dtb::kRingFrames; ++f) g_ring1[f * dtb::kChannels + 2] = g_ring1[f * dtb::kChannels + 3] = -1.0f;
+    Rig rig;
+    for (int i = 0; i < 8; ++i) rig.block(1);
+    const size_t at = rig.out.size();
+    rig.unit = 1;
+    int changedAt = -1;
+    for (int i = 0; i < 12; ++i)
+    {
+        rig.block(1);
+        if (changedAt < 0 && rig.reader.unit() == 1) changedAt = i;
+    }
+    check(maxStep(rig.out, at - 1, rig.out.size()) <= 1.5f / dtb::StreamReader::kFadeFrames,
+          "unit_switch: fades out and in, no step");
+    check(rig.out.back() < -0.99f && changedAt >= 1 && changedAt <= 3, "unit_switch: on the new unit within four blocks");
+    rig.unit = -1;
+    for (int i = 0; i < 6; ++i) rig.block(1);
+    check(rig.out.back() == 0.0f && rig.reader.unit() == -1 && !rig.reader.lastPosValid(), "unit_switch: no unit, no sound");
+    rig.unit = 0;
+    for (int i = 0; i < 8; ++i) rig.block(1);
+    check(std::fabs(rig.out.back() - 1.0f) < 1e-3f, "unit_switch: and back");
+    g_streaming = false;   // unplugged
+    rig.unit = 1;
+    rig.block(1);
+    check(rig.reader.unit() == 1, "unit_switch: a unit that is gone is left at once");
+}
+
 int main()
 {
+    testTwoUnits();
+    testUnitSwitch();
     testFadeInAtStart();
     testSourceChangeCrossfades();
     testJumpCrossfades();

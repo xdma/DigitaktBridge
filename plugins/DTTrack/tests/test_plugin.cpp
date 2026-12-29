@@ -26,7 +26,7 @@ extern "C" AEffect* VSTPluginMain(audioMasterCallback host);
 
 // ---- the stand-in for midi.cpp ----
 namespace dtb::midi {
-Port g_ports[64];   // one per Plug the test creates
+Port g_ports[128];   // one per Plug the test creates
 int g_next = 0;
 Port* acquire() { Port* p = &g_ports[g_next++]; p->used.store(1); return p; }
 void release(Port* p) { if (p) p->used.store(0); }
@@ -34,17 +34,15 @@ State g_state = kConnected;
 const char* g_name = "BD Booming";
 uint32_t g_serial = 1;
 int g_requests = 0;
-State state() { return g_state; }
-bool sampleName(int track, char* out, int cap, uint32_t* serial)
+State state(int) { return g_state; }
+bool sampleName(int, int track, char* out, int cap, uint32_t* serial)
 {
     if (serial) *serial = g_serial;
     if (track != 0) return false;
     if (out && cap > 0) { std::strncpy(out, g_name, (size_t) cap - 1); out[cap - 1] = 0; }
     return true;
 }
-void requestSamples() { ++g_requests; }
-Device g_device = kNoDevice;
-void setDevice(Device d) { g_device = d; }
+void requestSamples(int) { ++g_requests; }
 } // namespace dtb::midi
 
 namespace {
@@ -64,6 +62,13 @@ VstIntPtr host(AEffect*, VstInt32 opcode, VstInt32 index, VstIntPtr, void*, floa
     return 0;
 }
 void clearAutomate() { for (auto& a : g_automate) a.store(0); }
+
+// This device is the one there, and the instance made last has no choice yet (so it takes it).
+void plugIn(dtb::Device d)
+{
+    dtb::testSetDevice(d);
+    dtb::setWant(dtb::testLastSlot(), 0);
+}
 
 constexpr int kBlock = 128;
 constexpr int kFirstCc = 4;   // Volume, Source, Extra, Transpose, then cc_params.h's table
@@ -471,11 +476,11 @@ void testSourceSet()
         b.sent();
     }
     {
-        // The status line warns about a pair another live instance also plays (the desktop stub has one
-        // shared slot; the test plays the bridge's part).
+        // The status line warns about a pair another live instance also plays (the test plays the
+        // bridge's part).
         dtb::testSetState(dtb::kStreaming);
-        dtb::InstanceStats* slot = dtb::acquire();
         Plug p;
+        dtb::InstanceStats* slot = dtb::testLastSlot();
         p.process(400);
         clearAutomate();
         slot->othersMask.store(1u << 1);
@@ -500,7 +505,7 @@ void testSourceSet()
         check(std::string(text) == "MIDI off: several tracks", "sample_line: Auto with two tracks says why");
 
         // A first Digitakt on the port (device.h).
-        dtb::testSetDevice(dtb::kDigitakt1);
+        plugIn(dtb::kDigitakt1);
         p.process(2);
         p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
         check(std::string(text) == "Connected: Digitakt 1", "dt1_status: names the first Digitakt");
@@ -526,10 +531,162 @@ void testSourceSet()
         check(std::string(text) == "T12: unsupported on Digitakt 1" && g_automate[kStatusIdx + 1] >= 1,
               "dt1_sample_line: switching to Track 12 tells the MPC the new text");
         setMidi(p, 0);
-        dtb::testSetDevice(dtb::kDigitakt2);
+        plugIn(dtb::kDigitakt2);
         slot->othersMask.store(0);
         dtb::testSetState(dtb::kStopped);
     }
+}
+
+// Several devices (units.h): an instance takes the first one and stays with it, there or not.
+void testStaysWithItsUnit()
+{
+    const dtb::Ident dt2 = dtb::makeIdent(dtb::kDigitakt2, "one"), ar = dtb::makeIdent(dtb::kRytm2, "two");
+    dtb::testSetState(dtb::kStreaming);
+    dtb::testSetUnit(0, dt2);
+    Plug p;
+    dtb::InstanceStats* slot = dtb::testLastSlot();
+    p.process(2);
+    check(slot->unit.load() == 0 && slot->want.load() == dt2, "stays: a new instance takes the first device and remembers it");
+    dtb::testSetUnit(1, ar);
+    p.process(2);
+    check(slot->unit.load() == 0, "stays: another device came, nothing changes");
+    dtb::testSetUnit(0, 0);
+    p.process(2);
+    check(slot->unit.load() == -1 && slot->want.load() == dt2, "stays: its device is unplugged: it waits, it does not take the other");
+    check(p.e->getParameter(p.e, 94) == 0.0f, "stays: its screen stays the Digitakt II's");
+    dtb::testSetUnit(2, dt2);
+    p.process(2);
+    check(slot->unit.load() == 2, "stays: back at another place, it plays again");
+    Plug q;
+    dtb::InstanceStats* second = dtb::testLastSlot();
+    dtb::setWant(second, ar);
+    q.process(2);
+    check(second->unit.load() == 1 && q.e->getParameter(q.e, 94) == 1.0f && p.e->getParameter(p.e, 94) == 0.0f,
+          "stays: two instances, each its own device and screen");
+    dtb::testSetUnit(1, 0);
+    dtb::testSetUnit(2, 0);
+    dtb::testSetDevice(dtb::kDigitakt2);
+    dtb::testSetState(dtb::kStopped);
+}
+
+// DEVICE (95), shown while there is another device to switch to (Devices, 96); the choice is saved with the project.
+void testDeviceButton()
+{
+    constexpr int kDevice = 95, kDevices = 96, kRytmIdx = 94;
+    const dtb::Ident dt2 = dtb::makeIdent(dtb::kDigitakt2, "one"), ar = dtb::makeIdent(dtb::kRytm2, "two");
+    auto show = [](Plug& p, int i) {
+        char text[64] = "";
+        p.e->dispatcher(p.e, effGetParamDisplay, i, 0, text, 0);
+        return std::string(text);
+    };
+    auto press = [](Plug& p) { p.e->setParameter(p.e, kDevice, p.e->getParameter(p.e, kDevice) >= 0.5f ? 0.0f : 1.0f); };
+    dtb::testSetState(dtb::kStreaming);
+    dtb::testSetUnit(0, dt2);
+    std::vector<uint8_t> onRytm, onDt2;
+    {
+        Plug p;
+        check(paramName(p.e, kDevice) == "Device" && paramName(p.e, kDevices) == "Devices" &&
+                  p.e->dispatcher(p.e, effCanBeAutomated, kDevice, 0, nullptr, 0) == 0 &&
+                  p.e->dispatcher(p.e, effCanBeAutomated, kDevices, 0, nullptr, 0) == 0, "device: Device and Devices, not automatable");
+        p.process(kHoldBlocks);
+        check(p.e->getParameter(p.e, kDevices) == 0.0f && show(p, kStatusIdx) == "Connected: Digitakt II", "device: one device: no button, the line as before");
+        press(p);
+        p.process(2);
+        check(show(p, kStatusIdx) == "Connected: Digitakt II" && p.e->getParameter(p.e, kDevices) == 0.0f, "device: a press with one device does nothing");
+        clearAutomate();
+        dtb::testSetUnit(1, ar);
+        p.process(2);
+        check(p.e->getParameter(p.e, kDevices) == 1.0f && g_automate[kDevices] == 1 && g_automate[kStatusIdx] == 1 &&
+                  show(p, kStatusIdx) == "Connected: Digitakt II 1/2", "device: a second one: the button shows, the line counts them");
+
+        p.sent();
+        p.midi(0x90, 60, 100);
+        p.process(1);
+        clearAutomate();
+        press(p);
+        p.process(2);
+        auto s = p.sent();
+        check(s.size() == 2 && s[0].kind == dtb::midi::kNoteOn && s[0].unit == 0 && s[1].kind == dtb::midi::kNoteOff && s[1].unit == 0 && s[1].a == 60,
+              "device: a press releases the held note on the old device, and sends the new one nothing");
+        check(show(p, kStatusIdx) == "Connected: Rytm MKII 2/2" && g_automate[kStatusIdx] >= 1 && p.e->getParameter(p.e, kRytmIdx) == 1.0f,
+              "device: the line and the pads are the Rytm's");
+        p.midi(0x90, 60, 100);
+        p.process(1);
+        s = p.sent();
+        check(s.size() == 1 && s[0].unit == 1 && s[0].a == 0, "device: notes go to the Rytm now");
+        p.process(200);
+        p.sent();
+        p.setPlain(ccIndex("f_freq"), 40, 127);
+        p.process(2);
+        s = p.sent();
+        check(s.size() == 1 && s[0].kind == dtb::midi::kCC && s[0].unit == 1, "device: and so do its knobs");
+        onRytm = saveChunk(p);
+        press(p);
+        p.process(2);
+        check(show(p, kStatusIdx) == "Connected: Digitakt II 1/2", "device: the next press goes round to the first");
+        onDt2 = saveChunk(p);
+    }
+    {
+        Plug p;
+        loadChunk(p, onRytm);
+        p.process(kHoldBlocks);
+        check(show(p, kStatusIdx) == "Connected: Rytm MKII 2/2", "device_saved: a loaded project plays its device, not the first");
+        loadChunk(p, onDt2);   // (its Device value is the other one: a load is no press)
+        p.process(kHoldBlocks);
+        check(show(p, kStatusIdx) == "Connected: Digitakt II 1/2", "device_saved: loading is no press");
+
+        loadChunk(p, onRytm);
+        dtb::testSetUnit(1, 0);
+        p.process(kHoldBlocks);
+        check(show(p, kStatusIdx) == "Rytm MKII not connected" && p.e->getParameter(p.e, kDevices) == 1.0f && p.e->getParameter(p.e, kRytmIdx) == 1.0f,
+              "device_missing: it says so and waits; DEVICE offers the other one");
+        p.sent();
+        p.midi(0x90, 60, 100);
+        p.process(2);
+        check(p.sent().empty(), "device_missing: no MIDI anywhere");
+        check(saveChunk(p).size() == onRytm.size() && dtb::testLastSlot()->want.load() == ar, "device_missing: saving keeps the choice");
+        clearAutomate();
+        dtb::testSetUnit(3, ar);
+        p.process(2);
+        check(show(p, kStatusIdx) == "Connected: Rytm MKII 2/2" && g_automate[kStatusIdx] >= 1, "device_missing: back, it plays again by itself");
+        dtb::testSetUnit(3, 0);
+        p.process(2);
+        press(p);
+        p.process(2);
+        check(show(p, kStatusIdx) == "Connected: Digitakt II" && dtb::testLastSlot()->want.load() == dt2, "device_missing: DEVICE takes the one that is there");
+    }
+    {
+        // A project from 1.4.0 or older: the extra state is the byte 1.
+        std::vector<uint8_t> old(onRytm.begin(), onRytm.end() - 9 - 4);
+        old.insert(old.end(), {1, 0, 0, 0, 1});
+        dtb::testSetUnit(1, ar);
+        Plug p;
+        loadChunk(p, old);
+        p.process(kHoldBlocks);
+        check(show(p, kStatusIdx) == "Connected: Digitakt II 1/2", "device_old_project: no choice in it: the first device");
+    }
+    {
+        // Two of one model, and one the MPC gave no stream.
+        dtb::testSetUnit(1, dtb::makeIdent(dtb::kDigitakt2, "three"));
+        Plug p, q;
+        p.process(2);
+        dtb::setWant(dtb::testLastSlot(), dtb::units().ident[1]);
+        q.process(2);
+        const std::string a = show(p, kStatusIdx), b = show(q, kStatusIdx);
+        check((a == "Connected: Digitakt II A 1/2" && b == "Connected: Digitakt II B 2/2") ||
+                  (a == "Connected: Digitakt II B 1/2" && b == "Connected: Digitakt II A 2/2"), "device: two Digitakt II: A and B");
+        dtb::testSetUnit(1, ar);
+        dtb::setWant(dtb::testLastSlot(), ar);
+        dtb::testSetRefused(1, true);
+        clearAutomate();
+        p.process(2);
+        q.process(2);
+        check(show(q, kStatusIdx) == "Rytm MKII: USB refused" && show(p, kStatusIdx) == "Connected: Digitakt II 1/2", "device: no stream for the Rytm: only its instance says so");
+        dtb::testSetRefused(1, false);
+    }
+    dtb::testSetUnit(1, 0);
+    dtb::testSetDevice(dtb::kDigitakt2);
+    dtb::testSetState(dtb::kStopped);
 }
 
 // BUILD: a new instance says it plays its source only after the MPC was told its pads, and a while later. The
@@ -579,6 +736,8 @@ void testBuildOrder()
 
 int main()
 {
+    testStaysWithItsUnit();
+    testDeviceButton();
     {
         Plug p;
         bool none = true;
@@ -590,22 +749,25 @@ int main()
         Plug p;
         check(paramName(p.e, kModelIdx) == "Model" && p.e->dispatcher(p.e, effCanBeAutomated, kModelIdx, 0, nullptr, 0) == 0,
               "model: a hidden parameter, not automatable");
-        dtb::testSetDevice(dtb::kDigitakt1);
+        plugIn(dtb::kDigitakt1);
         clearAutomate();
         p.process(2);
         char text[64] = "";
         p.e->dispatcher(p.e, effGetParamDisplay, kModelIdx, 0, text, 0);
         check(p.e->getParameter(p.e, kModelIdx) == 1.0f && g_automate[kModelIdx] >= 1 && std::string(text) == "Not supported on Digitakt 1",
               "model: 1 on a DT1, the host is told, the note names the device");
-        dtb::testSetDevice(dtb::kDigitakt2);
+        plugIn(dtb::kDigitakt2);
         p.process(2);
         check(p.e->getParameter(p.e, kModelIdx) == 0.0f, "model: 0 on a Digitakt II");
-        dtb::testSetDevice(dtb::kDigitakt1);
+        plugIn(dtb::kDigitakt1);
         p.process(2);
         dtb::testSetDevice(dtb::kNoDevice);
         p.process(2);
+        check(p.e->getParameter(p.e, kModelIdx) == 1.0f, "model: still 1 while its DT1 is unplugged");
+        plugIn(dtb::kNoDevice);
+        p.process(2);
         check(p.e->getParameter(p.e, kModelIdx) == 0.0f, "model: 0 while no Digitakt is known");
-        dtb::testSetDevice(dtb::kDigitakt2);
+        plugIn(dtb::kDigitakt2);
     }
     {
         // An audio-only device (Digitone II, device.h): says so on both lines, the skin's flag is set, no MIDI.
@@ -614,7 +776,7 @@ int main()
         check(paramName(p.e, kAudioIdx) == "Audio Only" && p.e->dispatcher(p.e, effCanBeAutomated, kAudioIdx, 0, nullptr, 0) == 0,
               "audio_only: a hidden parameter, not automatable");
         dtb::testSetState(dtb::kStreaming);
-        dtb::testSetDevice(dtb::kDigitone2);
+        plugIn(dtb::kDigitone2);
         clearAutomate();
         p.process(2);
         char text[64] = "";
@@ -626,7 +788,7 @@ int main()
         check(std::string(text) == "Digitone II: audio only (beta)", "audio_only: the status line names the device and says audio only");
         p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx + 1, 0, text, 0);
         check(std::string(text) == "No MIDI: audio only", "audio_only: the sample line says no MIDI");
-        dtb::testSetDevice(dtb::kDigitakt2);
+        plugIn(dtb::kDigitakt2);
         p.process(2);
         check(p.e->getParameter(p.e, kAudioIdx) == 0.0f, "audio_only: 0 on a Digitakt II");
         p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
@@ -641,7 +803,7 @@ int main()
         check(paramName(p.e, kRytmIdx) == "Rytm" && p.e->dispatcher(p.e, effCanBeAutomated, kRytmIdx, 0, nullptr, 0) == 0,
               "rytm: a hidden parameter, not automatable");
         dtb::testSetState(dtb::kStreaming);
-        dtb::testSetDevice(dtb::kRytm2);
+        plugIn(dtb::kRytm2);
         p.process(400);
         p.sent();
         auto display = [&](int i) {
@@ -653,7 +815,7 @@ int main()
               "rytm: Rytm 1, Model 1 (the small layout), Audio Only 0");
         check(display(kStatusIdx) == "Connected: Rytm MKII (beta)" && display(kStatusIdx + 1) == "MIDI: BD", "rytm: both lines");
         check(display(kRytmIdx) == "Not supported on Rytm MKII", "rytm: the LFO2 page's note");
-        check(dtb::midi::g_device == dtb::kRytm2, "rytm: the MIDI worker is told");
+        check(p.port->target.load() == dtb::midi::Port::targetOf(0, 0), "rytm: the MIDI port is on its device, channel 1");
         check(display(ccIndex("s_length")) == "End 120" && display(ccIndex("l1_dest")) == "n/a", "rytm: Length reads as its END, no destination");
         setSrc(p, 8, true);
         setSrc(p, 1, false);
@@ -688,9 +850,67 @@ int main()
         const auto out = p.sent();
         check(out.size() == 1 && out[0].kind == dtb::midi::kCC && out[0].channel == 11 && out[0].a == 31, "rytm: Track 12 (CB) gets Level as CC 31 on channel 12");
         setMidi(p, 0);
-        dtb::testSetDevice(dtb::kDigitakt2);
+        plugIn(dtb::kDigitakt2);
         p.process(2);
         check(p.e->getParameter(p.e, kRytmIdx) == 0.0f && p.e->getParameter(p.e, 63) == 0.0f, "rytm: 0 on a Digitakt II");
+        dtb::testSetState(dtb::kStopped);
+    }
+
+    {
+        // The first Digitone (device.h): its flag for the skin, both lines, pitched notes, its CCs, 4 tracks.
+        constexpr int kDn1Idx = 97;
+        Plug p;
+        check(paramName(p.e, kDn1Idx) == "Digitone" && p.e->dispatcher(p.e, effCanBeAutomated, kDn1Idx, 0, nullptr, 0) == 0,
+              "dn1: a hidden parameter, not automatable");
+        dtb::testSetState(dtb::kStreaming);
+        plugIn(dtb::kDigitone1);
+        clearAutomate();
+        p.process(400);
+        p.sent();
+        auto display = [&](int i) {
+            char text[64] = "";
+            p.e->dispatcher(p.e, effGetParamDisplay, i, 0, text, 0);
+            return std::string(text);
+        };
+        check(p.e->getParameter(p.e, kDn1Idx) == 1.0f && g_automate[kDn1Idx] >= 1 && p.e->getParameter(p.e, 63) == 1.0f &&
+                  p.e->getParameter(p.e, 94) == 0.0f && p.e->getParameter(p.e, 69) == 0.0f,
+              "dn1: Digitone 1, Model 1 (the small layout), Rytm 0, Audio Only 0");
+        check(display(kStatusIdx) == "Connected: Digitone 1", "dn1: the status line");
+        check(display(kDn1Idx) == "Not supported on Digitone 1" && display(ccIndex("s_tune")) == "n/a" && display(ccIndex("l1_dest")) == "n/a",
+              "dn1: no SRC controls, no LFO destination");
+        setSrc(p, 3, true);
+        setSrc(p, 1, false);
+        p.process(2);
+        p.sent();
+        for (const int note : {60, 64, 67}) p.midi(0x90, (uint8_t) note, 100);
+        p.process(1);
+        auto played = p.sent();
+        bool chord = played.size() == 3;
+        for (size_t i = 0; chord && i < 3; ++i)
+            chord = played[i].kind == dtb::midi::kNoteOn && played[i].channel == 2 && played[i].a == (i == 0 ? 60 : i == 1 ? 64 : 67);
+        check(display(kStatusIdx + 1) == "T3", "dn1: the line names the track, no sample");
+        check(chord, "dn1: a chord goes to Track 3's channel, pitched");
+        setSrc(p, 4, true);
+        setSrc(p, 3, false);
+        p.process(1);
+        played = p.sent();
+        int offs = 0;
+        for (const auto& e : played) offs += e.kind == dtb::midi::kNoteOff && e.channel == 2;
+        check(offs == 3, "dn1: a source change releases the whole chord");
+        p.setPlain(ccIndex("f_freq"), 50, 127);
+        p.process(2);
+        const auto out = p.sent();
+        check(out.size() == 1 && out[0].kind == dtb::midi::kCC && out[0].channel == 3 && out[0].a == 23, "dn1: Freq is CC 23 on Track 4's channel");
+        setMidi(p, 6);   // Track 5: a MIDI track of the Digitone, drives external gear
+        p.process(400);
+        p.sent();
+        p.midi(0x90, 60, 100);
+        p.process(1);
+        check(p.sent().empty() && display(kStatusIdx + 1) == "T5: unsupported on Digitone 1", "dn1: nothing to its MIDI tracks");
+        setMidi(p, 0);
+        plugIn(dtb::kDigitakt2);
+        p.process(2);
+        check(p.e->getParameter(p.e, kDn1Idx) == 0.0f, "dn1: 0 on a Digitakt II");
         dtb::testSetState(dtb::kStopped);
     }
 

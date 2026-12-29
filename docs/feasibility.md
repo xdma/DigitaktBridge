@@ -506,7 +506,9 @@ MPC 3.11.0.12 on the Live III, first Digitakt, SDK pinned at release 1.2. Design
 
 ## Step 17: Analog Rytm MKII, beta (2026-12-24)
 
-Not measured: there is no Rytm here. A user asked for it and offered to test. Version 1.4.0-beta.1.
+Not measured: there is no Rytm here. A user asked for it and offered to test. Version 1.4.0-beta.1. That user reported on
+2026-12-25 (Rytm OS 1.74, MPC 3.11): connects, outputs clean, notes, REC, BUILD and knobs both ways work; the pads are about
+twice as loud as MAIN.
 
 - **Audio.** Overwitch's `res/devices.json`: pid 2888 (0x0B48), protocol 2, 12 outputs (Main L/R, BD, SD, RS/CP, BT,
   LT, MT/HT, CH/OH, CY/CB, Input L/R), 12 inputs. The outputs are laid out like a first Digitakt's, so the same
@@ -537,3 +539,98 @@ Not measured: there is no Rytm here. A user asked for it and offered to test. Ve
   - The normal build after it: the Digitakt 1 screen and sample names as before; BUILD of 7, then of 4 more.
 - **Not checked:** a real Rytm: its audio stream on the MPC, MIDI port name, CC numbers, notes and levels. A Digitakt II
   with this build. Notes through MIDI = Track N, recording and POOL as a Rytm (unit tests only).
+
+## Step 18: several devices at once, beta (2026-12-25)
+
+Two streams at once run on the MPC: a Digitakt II with a first Digitone, 2026-12-29 (below). Version 1.5.0-beta.1. Design:
+`docs/superpowers/specs/2026-12-25-dttrack-multi-device-design.md`.
+
+- **What limited DT Track to one device** was its own code (the first device found, one ring, one clock model, one MIDI
+  connection), not Overwitch's engine: that keeps no global state, and hands our pointer back in its callbacks.
+- **USB budget (arithmetic).** A Digitakt II's IN endpoint is 1012 bytes and its OUT endpoint 256 bytes in every 125 us
+  microframe. USB 2.0 allows 80 % of a microframe for periodic transfers. With the bus overhead that is about 30 %
+  of the limit per device, so about three on one bus. Every port behind the MPC's internal hub shares one bus. The kernel
+  refuses an endpoint that does not fit; DT Track then says "USB refused" and tries again every 10 s.
+- **CPU:** about 8 % of one core of eight per device, from the one-device measurements.
+- **Which MIDI port belongs to which device.** `/proc/asound/cardN/usbbus` holds "bus/address" of card N, and card N's ALSA
+  sequencer client is `16 + 4 * N`. Seen on the MPC for cards 0 and 1, and with a first Digitakt:
+  card 2, `003/004`, client 24.
+- **Telling two units of one model apart:** the USB serial number, or the port path. The first Digitakt's serial is
+  `000000000001`, which looks like a placeholder that every unit has. So such a serial counts as none (`ownSerial()`,
+  `usb_scan.h`) and the port path is the identity, also while the unit is alone: otherwise the order of plugging in would
+  decide which of two is which in a saved project. The Digitakt II's serial is still to be read
+  (`cat /sys/bus/usb/devices/*/serial`).
+- **Clocks.** Each device has its own 48 kHz clock. The two Digitakts measured 48000.5 and 48001.5 Hz, each alone and
+  over a few seconds (steps 3 and 12). That is 21 ppm, or about 1 ms in 50 s between their recordings: an estimate, as
+  such short measurements scatter by more than that (48002.7 Hz over 3 s). Not measured together.
+- **Checked on the Mac:** unit tests (two rings with different clocks, MIDI kept apart, a device lost and back, old
+  projects, a take over two devices), the skin tests, the host simulator.
+
+- **Checked on the MPC (2026-12-25), one first Digitakt**, this build in `dthost` next to the MPC app (not in it), two
+  instances (Track 1, Main), block 128:
+  - Found and streaming within 2 s; MIDI connected through the USB address; the 8 sample names read.
+  - Cable pulled while playing: noticed within 1 s, then silence. Plugged back in, audio and MIDI came back by themselves
+    about 1.5 s after the device was on USB again.
+  - Then 18 minutes without a new underrun or resync. The 20-minute recording has no gap but the unplugged 11 s, and the
+    1.5 ms one 10 ms after the sound came back (the known start-up underrun, step 4).
+  - CPU: engine thread 5.3 % and MIDI thread 2.4 % of one core; each instance under 1 %.
+- **Checked inside the MPC app (2026-12-25), OS 3.11, one first Digitakt**, 1.5.0-beta.1 installed over 1.4.0-beta.1:
+  - MAIN shows "Connected: Digitakt 1" and no DEVICE button (one device: nothing to switch to).
+  - Track 1 heard; FLTR Freq turned on the MPC moves the Digitakt (57 CCs, no send errors), the Digitakt's knob moves FREQ on
+    the MPC, the MPC's pads play the track.
+  - BUILD made 7 tracks, each with its own source and MIDI channel. Eight instances: 1 resync and 2 underruns at the start of
+    the first one, none on the others, none added in the following minutes.
+  - ALL, 10.9 s: 8 files of equal length (523855 frames, 48 kHz, 24-bit), no gap shared by the tracks, names without a device
+    prefix (one device in the take). Tracks 1-7 carry signal; track 8 was muted on the Digitakt and its file is silent.
+  - Cable pulled during a take: "Digitakt 1 not connected", "REC stopped: USB lost", 8 files of equal length (8.5 s) kept.
+  - A project with the eight instances saved and loaded again: every source and MIDI channel came back.
+  - A project of 2026-11-29 (older than 1.5, made with a Digitakt II, 19 instances) took the first Digitakt, the only device
+    connected. All 19 ran without new resyncs or underruns; a source the first Digitakt does not have reads "Chorus: not on
+    Digitakt 1". Saving such a project now would store the first Digitakt as its device; it was not saved.
+  - Not covered: track 8 with signal, two devices at once, DEVICE, a Digitakt II with this version, a project loaded without its device, a USB hub.
+
+**2026-12-29: a Digitakt II and a first Digitone together**
+
+- **Raw streams first** (`dtrec`, two at once, 60 s, no plugin): no gaps, longest wait between USB callbacks about 3.8 ms,
+  6-10 % of one core each.
+- **The first Digitone** (pid 0x0B36, Overbridge protocol 2, `dn1_desc.h`): 12 channels out: Main L/R, 4 stereo tracks, Input
+  L/R. With all four tracks playing, each pair carries its own signal.
+  - Its delay, reverb and chorus are in Main only: with the tracks silent (exact zeros on their channels) Main still carries
+    a tail. Main also comes 7-8 samples after the tracks.
+  - Level: one track alone peaks at 0.072, Main at 0.071. The tracks get the +9 dB of step 13 all the same. A build without
+    it was tried: Dima heard the Digitone's four tracks get lost next to the Digitakt's sixteen.
+  - CC numbers (`cc_params.h`, `Def::dn`) were read off Dima's unit in another project and agree with the manual (OS 1.44).
+    Seen on the unit's screen after turning them on the MPC: Freq, Pan, LFO1 Wave. It sends MSB and LSB (32 above): 23/55,
+    10/42 (the LSB always 0), 28/60, 29/61, and LFO1 Wave 111 with values 0-6. We send the LSB for LFO speed and depth only.
+  - Notes and chords from the MPC's pads play its track 4 (Dima).
+- **The port path** in `/sys` begins with the USB bus number, and that number changed between two boots. The identity is
+  now the controller's address and the hub path without it (`portOf()`, `usb_scan.h`). All units here report the serial
+  `000000000001`, the Digitakt II too.
+- **In the MPC app (OS 3.11), 20 instances:** DEVICE switches between the two; BUILD made the Digitone's other three tracks
+  ("DN 4"), then the Digitakt II's other fifteen, each with its own source, channel and device.
+  - The whole MPC app takes 73 % of one core of eight: engine threads 8.2 % (Digitakt II) and 5.7 % (Digitone), MIDI 2.5 %.
+  - ALL, 40.5 s: 20 files in one folder, `DN1 T01.wav` ... `DT2 T01 BD Palak.wav`. The four opened (two of each device) have
+    no gap. The Digitone's files are 90 bytes (15 frames) shorter than the Digitakt's.
+  - Dima: the sound is clean, no clicks. With the +9 dB the Digitone is heard well next to the Digitakt; its MAIN pad has
+    the delay and reverb.
+  - 30 minutes with all 20: no new resync or underrun after the first seconds, both streaming in each of 183 samples, no
+    MIDI send errors.
+  - Digitone unplugged for 22 s during a take: the Digitakt II had no resync or underrun, its files run the whole 93 s with
+    no gap; the Digitone's files end at the unplugging (46.9 s) and are kept. (All Digitakt files of that take are silent for
+    their first 1126 frames, 23 ms, or longer: the pattern started with the MPC's Play, and every first hit lies on its 16th grid.) It came back by itself, sound and MIDI.
+  - Saved, the MPC app restarted, loaded: every instance got back its device, source and MIDI channel.
+  - The same project loaded with the Digitone unplugged: its four instances read "Digitone 1 not connected", are silent and
+    send nothing (also not to the Digitakt); plugged in, they played by themselves.
+- **Not covered:** a USB hub of one's own (both were on the MPC's ports, which share its internal hub), three devices, two
+  units of one model, a first Digitakt together with another device, a reboot of the MPC between saving and loading, and the
+  LSBs we send for the Digitone's LFO speed and depth (unit tests only, not read off its screen).
+
+**The check planned before a release**, with a Digitakt II and a first Digitakt (done with a first Digitone instead):
+
+1. Without the plugin loaded: `dtrec 60 a.wav 1` and `dtrec 60 b.wav 2` at the same time (`dtrec` lists the devices and takes the
+   number as its third argument). Rates, gaps, USB errors, CPU. If two streams do not run, there is no release.
+2. One device at a time: as 1.4.0, on each Digitakt.
+3. Two devices: audio, notes, knobs both ways, DEVICE, BUILD, recording; 30 minutes without new underruns or resyncs in
+   `/tmp/dttrack-status.txt`.
+4. One cable pulled: the other plays without clicks, the first comes back. A project saved, then loaded without one.
+5. The same through a USB hub.

@@ -43,7 +43,7 @@ PAGES = [
 
 DIGIT_SIZE = 28
 WORD_SIZE = 22
-CAPTIONS = [str(n) for n in range(1, 17)] + ["MAIN", "DELAY", "REVERB", "CHORUS", "INPUT", "GLOBAL", "READ", "REC", "ALL", "DRIVE EXT", "DRIVE INT", "BUILD", "CREATE", "POOL",
+CAPTIONS = [str(n) for n in range(1, 17)] + ["MAIN", "DELAY", "REVERB", "CHORUS", "INPUT", "GLOBAL", "READ", "REC", "ALL", "DRIVE EXT", "DRIVE INT", "BUILD", "CREATE", "POOL", "DEVICE",
                                                 "BD", "SD", "RS/CP", "BT", "LT", "MT/HT", "CH/OH", "CY/CB"]
 
 
