@@ -40,7 +40,7 @@ inline Ident makeIdent(Device d, const std::string& key)
 inline Device identDevice(Ident i)
 {
     const int d = (int) (i >> 56);
-    return d <= kRytm2 ? (Device) d : kNoDevice;
+    return d <= kLastDevice ? (Device) d : kNoDevice;
 }
 
 // The units plugged in now, by place (0: the place is empty).
@@ -123,18 +123,18 @@ inline std::string unitPlace(const UnitList& units, int u)
     return std::to_string(before + 1) + "/" + std::to_string(n);
 }
 
-// Short, for file and track names: "DT2", "DT1", "DN", "AR", with the letter ("DT2A").
+// Short, for file and track names: "DT2", "DT1", "DN2", "DN1", "AR", with the letter ("DT2A").
 inline std::string unitTag(const UnitList& units, int u)
 {
     if (u < 0 || u >= kMaxUnits || !units.ident[u]) return "";
     const Device d = identDevice(units.ident[u]);
-    const char* tag = d == kDigitakt1 ? "DT1" : d == kDigitone2 ? "DN" : d == kRytm2 ? "AR" : "DT2";
+    const char* tag = d == kDigitakt1 ? "DT1" : d == kDigitone2 ? "DN2" : d == kDigitone1 ? "DN1" : d == kRytm2 ? "AR" : "DT2";
     return tag + unitLetter(units, u);
 }
 
 // For BUILD's track names: "DT", "DN" or "AR"; the full tag ("DT2", "ARB") when another unit there would get the same;
 // "" for a place without a unit (trackName() then goes by the device).
-inline std::string trackPrefix(Device d) { return d == kDigitone2 ? "DN" : d == kRytm2 ? "AR" : "DT"; }
+inline std::string trackPrefix(Device d) { return d == kDigitone2 || d == kDigitone1 ? "DN" : d == kRytm2 ? "AR" : "DT"; }
 inline std::string trackPrefix(const UnitList& units, int u)
 {
     if (u < 0 || u >= kMaxUnits || !units.ident[u]) return "";

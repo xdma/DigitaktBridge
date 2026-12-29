@@ -103,6 +103,9 @@ int main()
         for (size_t j = 0; j < i; ++j) CHECK(ids[i] != ids[j]);
     }
     CHECK(identDevice(0) == kNoDevice);
+    CHECK(deviceForPid(0x0b36) == kDigitone1 && identDevice(makeIdent(kDigitone1, "x")) == kDigitone1);
+    CHECK(identDevice((Ident) (kLastDevice + 1) << 56) == kNoDevice);   // (saved by a later version)
+    CHECK((int) kDigitakt1 == 1 && (int) kDigitakt2 == 2 && (int) kDigitone2 == 3 && (int) kRytm2 == 4 && (int) kDigitone1 == 5);   // (projects hold them)
     // The serial is the identity: the same unit on another port, after a replug.
     unplug("3-1.1");
     plug("3-1.5", "1935", "0b2b", 3, 12, "DT0001");
@@ -204,7 +207,8 @@ int main()
     CHECK(unitTag(list({dtA, ar}), 0) == "DT2");
     CHECK(unitTag(list({dt1, ar}), 0) == "DT1");
     CHECK(unitTag(list({dt1, ar}), 1) == "AR");
-    CHECK(unitTag(list({makeIdent(kDigitone2, "x")}), 0) == "DN");
+    CHECK(unitTag(list({makeIdent(kDigitone2, "x")}), 0) == "DN2");
+    CHECK(unitTag(list({makeIdent(kDigitone1, "x"), dtA}), 0) == "DN1");
     CHECK(unitTag(list({dtA, dtB}), 0) == "DT2" + first.substr(first.size() - 1));
 
     for (const char* p : {"usb3", "3-1", "3-1.2", "3-1.3", "3-1.4", "3-1.5", "4-1"}) unplug(p);

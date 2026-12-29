@@ -163,6 +163,7 @@ bool model(int, Model&) { return false; }
 #include "dt2_desc.h"
 #include "dn2_desc.h"
 #include "ar2_desc.h"
+#include "dn1_desc.h"
 #include "usb_dl.h"
 #include "usb_scan.h"
 
@@ -207,7 +208,7 @@ char g_error[256] = "";                 // (manager thread)
 // Overwitch's descriptions of the devices DT Track plays, by product id (usb_scan.h).
 const ow_device_desc* descForPid(int pid)
 {
-    for (const ow_device_desc* d : {&DT2_DESC, &DT1_DESC, &DN2_DESC, &AR2_DESC})
+    for (const ow_device_desc* d : {&DT2_DESC, &DT1_DESC, &DN2_DESC, &AR2_DESC, &DN1_DESC})
         if (d->pid == pid) return d;
     return nullptr;
 }
@@ -234,7 +235,8 @@ struct Unit
 
     // The engine's USB thread.
     Dll dll;
-    int outputs = kChannels;             // channels per frame (set before the engine starts)
+    int outputs = kChannels;             // channels per frame (set before the engine starts, like the next)
+    void (*toRing)(const float*, float*) = nullptr;   // a 12-channel frame into the Digitakt II's layout (device.h)
 
     // The manager thread.
     UsbUnit where;
@@ -288,9 +290,9 @@ size_t writeFrames(void* buffer, const char* buf, size_t size)
             w += n;
         }
     }
-    else   // a Digitakt (1) or a Rytm MKII (the same 12 channels): into the Digitakt II's layout, frame by frame (device.h)
+    else
         for (size_t i = 0; i < frames; ++i, ++w)
-            dt1::toCanonical(src + i * outputs, ring + (size_t) (w % kRingFrames) * kChannels);
+            unit.toRing(src + i * outputs, ring + (size_t) (w % kRingFrames) * kChannels);
     unit.written.store(w, std::memory_order_release);
 
     // Delay-locked loop on (time, frames written). Bandwidth ~0.5 Hz.
@@ -420,6 +422,7 @@ void startUnit(int i)
     Unit& u = g_units[i];
     if (!u.refused.load()) u.state.store(kStarting);   // (a refused one keeps saying so while it tries)
     u.outputs = (int) u.desc->outputs;                 // (the engine thread starts after this)
+    u.toRing = u.desc == &DN1_DESC ? dn1::toCanonical : dt1::toCanonical;   // (a Rytm MKII's 12 channels are a Digitakt (1)'s)
     ow_device* dev = (ow_device*) calloc(1, sizeof(ow_device));   // the engine frees it
     dev->desc = *u.desc;
     dev->vid = 0x1935;

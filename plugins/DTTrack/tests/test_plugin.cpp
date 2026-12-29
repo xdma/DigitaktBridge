@@ -856,6 +856,64 @@ int main()
         dtb::testSetState(dtb::kStopped);
     }
 
+    {
+        // The first Digitone (device.h): its flag for the skin, both lines, pitched notes, its CCs, 4 tracks.
+        constexpr int kDn1Idx = 97;
+        Plug p;
+        check(paramName(p.e, kDn1Idx) == "Digitone" && p.e->dispatcher(p.e, effCanBeAutomated, kDn1Idx, 0, nullptr, 0) == 0,
+              "dn1: a hidden parameter, not automatable");
+        dtb::testSetState(dtb::kStreaming);
+        plugIn(dtb::kDigitone1);
+        clearAutomate();
+        p.process(400);
+        p.sent();
+        auto display = [&](int i) {
+            char text[64] = "";
+            p.e->dispatcher(p.e, effGetParamDisplay, i, 0, text, 0);
+            return std::string(text);
+        };
+        check(p.e->getParameter(p.e, kDn1Idx) == 1.0f && g_automate[kDn1Idx] >= 1 && p.e->getParameter(p.e, 63) == 1.0f &&
+                  p.e->getParameter(p.e, 94) == 0.0f && p.e->getParameter(p.e, 69) == 0.0f,
+              "dn1: Digitone 1, Model 1 (the small layout), Rytm 0, Audio Only 0");
+        check(display(kStatusIdx) == "Connected: Digitone 1", "dn1: the status line");
+        check(display(kDn1Idx) == "Not supported on Digitone 1" && display(ccIndex("s_tune")) == "n/a" && display(ccIndex("l1_dest")) == "n/a",
+              "dn1: no SRC controls, no LFO destination");
+        setSrc(p, 3, true);
+        setSrc(p, 1, false);
+        p.process(2);
+        p.sent();
+        for (const int note : {60, 64, 67}) p.midi(0x90, (uint8_t) note, 100);
+        p.process(1);
+        auto played = p.sent();
+        bool chord = played.size() == 3;
+        for (size_t i = 0; chord && i < 3; ++i)
+            chord = played[i].kind == dtb::midi::kNoteOn && played[i].channel == 2 && played[i].a == (i == 0 ? 60 : i == 1 ? 64 : 67);
+        check(display(kStatusIdx + 1) == "T3", "dn1: the line names the track, no sample");
+        check(chord, "dn1: a chord goes to Track 3's channel, pitched");
+        setSrc(p, 4, true);
+        setSrc(p, 3, false);
+        p.process(1);
+        played = p.sent();
+        int offs = 0;
+        for (const auto& e : played) offs += e.kind == dtb::midi::kNoteOff && e.channel == 2;
+        check(offs == 3, "dn1: a source change releases the whole chord");
+        p.setPlain(ccIndex("f_freq"), 50, 127);
+        p.process(2);
+        const auto out = p.sent();
+        check(out.size() == 1 && out[0].kind == dtb::midi::kCC && out[0].channel == 3 && out[0].a == 23, "dn1: Freq is CC 23 on Track 4's channel");
+        setMidi(p, 6);   // Track 5: a MIDI track of the Digitone, drives external gear
+        p.process(400);
+        p.sent();
+        p.midi(0x90, 60, 100);
+        p.process(1);
+        check(p.sent().empty() && display(kStatusIdx + 1) == "T5: unsupported on Digitone 1", "dn1: nothing to its MIDI tracks");
+        setMidi(p, 0);
+        plugIn(dtb::kDigitakt2);
+        p.process(2);
+        check(p.e->getParameter(p.e, kDn1Idx) == 0.0f, "dn1: 0 on a Digitakt II");
+        dtb::testSetState(dtb::kStopped);
+    }
+
     const int freq = ccIndex("f_freq");
     dtb::midi::Port* qPort = nullptr;   // the port of instance q below, read after q is gone
     {

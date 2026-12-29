@@ -71,7 +71,7 @@ enum ParamIndex
     kFirstSrc = kAfterFrames,       // the source set: one on/off per Overbridge pair (source_set.h), touch only
     kAfterSrc = kFirstSrc + dtb::kNumSources,
     kMidi = kAfterSrc,              // which Digitakt track MIDI goes to: Auto, Off, Track 1-16
-    kModel,                         // display only: 1 with a first Digitakt or a Rytm (8 mono tracks: the skin hides
+    kModel,                         // display only: 1 with a first Digitakt, a Rytm or a first Digitone (the skin hides
                                     // what they lack), else 0
     kGlobal,                        // GLOBAL: Volume shared with the other instances whose Global is on
     kRec,                           // REC: record this instance
@@ -88,6 +88,7 @@ enum ParamIndex
     kRytm,                          // display only: 1 with an Analog Rytm (named pads; hides what only it lacks)
     kDevice,                        // DEVICE: every change plays the next connected device (units.h)
     kDevices,                       // display only: 1 when there is another device to switch to (shows DEVICE)
+    kDigitone,                      // display only: 1 with a first Digitone (4 tracks, no SRC controls, no READ)
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -204,6 +205,7 @@ public:
         device.automatable = false;
         addParam(device);
         addParam(displayParam("devices", "Devices", 1));
+        addParam(displayParam("digitone", "Digitone", 1));
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
@@ -213,7 +215,7 @@ public:
                       "the skin and tests know these indices");
         static_assert(kRec == 65 && kRecAll == 66 && kRecInt == 67 && kRecLine == 68 && kAudioOnly == 69,
                       "the skin and tests know these indices");
-        static_assert(kBuild == 70 && kCreate == 71 && kFirstPick == 72 && kPool == 93 && kRytm == 94 && kDevice == 95 && kDevices == 96,
+        static_assert(kBuild == 70 && kCreate == 71 && kFirstPick == 72 && kPool == 93 && kRytm == 94 && kDevice == 95 && kDevices == 96 && kDigitone == 97,
                       "the skin and tests know these indices");
         static_assert(dtb::kNumSources == dtb::sources::kNumSources, "one toggle per Overbridge pair");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
@@ -344,7 +346,7 @@ public:
             out = std::string("Audio only on ") + dtb::deviceName(dev);
             return true;
         }
-        if (index == kModel || index == kRytm)   // shown by the skin where the knobs a device lacks would be (LFO3, LFO2)
+        if (index == kModel || index == kRytm || index == kDigitone)   // shown by the skin where the knobs a device lacks would be (LFO3, LFO2, SRC)
         {
             out = std::string("Not supported on ") + dtb::deviceName(dev);
             return true;
@@ -508,7 +510,7 @@ public:
                                   : sharedPad ? (channel == 2 ? 28u : 26u + (uint32_t) channel / 2)   // 28..31: tracks 2, 6, 8, 10
                                   : channel >= 0 ? (uint32_t) channel + 1 : midiChoice == 1 ? 17u
                                   : midiChoice >= 2 && midiChoice - 2 >= dtb::trackCount(dev)
-                                    ? 19u + (uint32_t) (midiChoice - 2 - dtb::trackCount(dev))   // 19..26: one per track
+                                    ? 19u + (uint32_t) (midiChoice - 2 - dtb::trackCount(dev))   // 19 on: one per track (the device is in the key too)
                                   : (tracks & (tracks - 1)) ? 18u : 0u;
         const uint64_t sampleKey = (uint64_t) serial << 32 | (uint32_t) (unit + 1) << 16 | (uint32_t) dev << 8 | lineCase;
         tellText(kStatus, status, shownStatus_, told);
@@ -526,6 +528,14 @@ public:
             set(kRytm, (float) rytm);
             notifyHostParameterChanged(kRytm);
             shownRytm_ = rytm;
+            ++told;
+        }
+        const int digitone = dev == dtb::kDigitone1 ? 1 : 0;
+        if (digitone != shownDigitone_ && told < kMaxNotifications)
+        {
+            set(kDigitone, (float) digitone);
+            notifyHostParameterChanged(kDigitone);
+            shownDigitone_ = digitone;
             ++told;
         }
         const int devices = dtb::canSwitch(dtb::units(), unit) ? 1 : 0;
@@ -843,7 +853,7 @@ private:
     void forgetShown()
     {
         shownStatus_ = shownSample_ = kNothing;
-        shownModel_ = shownAudioOnly_ = shownRytm_ = shownDevices_ = -1;
+        shownModel_ = shownAudioOnly_ = shownRytm_ = shownDevices_ = shownDigitone_ = -1;
     }
     dtb::Ident want() const { return slot_ ? slot_->want.load(std::memory_order_acquire) : 0; }
     // The model of the unit this instance plays or waits for (kNoDevice: none seen yet).
@@ -897,6 +907,7 @@ private:
     int shownModel_ = -1;                        // ... and Model
     int shownAudioOnly_ = -1;                    // ... and Audio Only
     int shownRytm_ = -1;                         // ... and Rytm
+    int shownDigitone_ = -1;                     // ... and Digitone
     int displayHold_ = 0;
     int lastRead_ = -1;
     dtb::StreamReader reader_;

@@ -12,6 +12,10 @@
 // (OS 1.71, appendix C), which midi.guide's Rytm MKII table repeats number for number. One LFO, no chorus; Length is
 // its sample END. Its LFO destination codes (0-41) are published nowhere, so LFO1 Dst sends nothing. CCs 16-23
 // are the SYNTH page there, a different parameter on every machine: no control uses them.
+// The first Digitone (Def::dn, 2026-12-29): read off a unit by turning its encoders (Performer, 2026-11-08,
+// devices/digitone/cc.json); its manual (OS 1.44, appendix B) has the same numbers. MSB only, like the first Digitakt.
+// SRC's four controls and LFO3 have no counterpart. Its LFO destinations are its own (FM operators) and their codes are
+// not checked, so LFO1 Dst and LFO2 Dst send nothing. Its CC 74 is the filter's type, not Freq.
 //
 // When a value goes out (Dima's rule, 2026-11-25): only when it changes after load. The
 // current values become the baseline, without sending, after construction, state or
@@ -51,6 +55,7 @@ struct Def
     int def;            // starting value (0..127, 0..16383 for HiRes, a choice index for Dest/Wave)
     int cc1;            // the first Digitakt's CC (no LSB); -1: it has no such control
     Rytm ar;
+    int dn = -1;        // the first Digitone's CC (no LSB); -1: it has no such control
 };
 
 // The order is the controls' order (DTTrack.cpp maps it to parameter indices).
@@ -58,34 +63,34 @@ struct Def
 // Digitakt does not report its mutes. Mute with the MPC channel instead.
 constexpr Def kDefs[] = {
     // SOUND: FILTER
-    {"f_freq", "Freq", 74, -1, Kind::Value, 127, 74, {74}},
-    {"f_reso", "Reso", 75, -1, Kind::Value, 0, 75, {75}},
-    {"f_env", "Env Depth", 77, -1, Kind::Bipolar, 64, 77, {77}},
-    {"f_decay", "F.Decay", 71, -1, Kind::Value, 64, 71, {71}},
+    {"f_freq", "Freq", 74, -1, Kind::Value, 127, 74, {74}, 23},
+    {"f_reso", "Reso", 75, -1, Kind::Value, 0, 75, {75}, 24},
+    {"f_env", "Env Depth", 77, -1, Kind::Bipolar, 64, 77, {77}, 25},
+    {"f_decay", "F.Decay", 71, -1, Kind::Value, 64, 71, {71}, 71},
     // SOUND: AMP
-    {"a_attack", "Attack", 79, -1, Kind::Value, 0, 78, {78}},
-    {"a_decay", "Decay", 81, -1, Kind::Value, 64, 80, {80}},
-    {"a_pan", "Pan", 90, -1, Kind::Bipolar, 64, 10, {10}},
-    {"a_volume", "Amp Vol", 89, -1, Kind::Value, 100, 7, {7}},
+    {"a_attack", "Attack", 79, -1, Kind::Value, 0, 78, {78}, 104},
+    {"a_decay", "Decay", 81, -1, Kind::Value, 64, 80, {80}, 105},
+    {"a_pan", "Pan", 90, -1, Kind::Bipolar, 64, 10, {10}, 10},
+    {"a_volume", "Amp Vol", 89, -1, Kind::Value, 100, 7, {7}, 7},
     // SOUND: SRC
     {"s_tune", "Tune", 16, -1, Kind::Bipolar, 64, 16, {24, -1, 40, 88}},
     {"s_start", "Start", 20, -1, Kind::Value, 0, 20, {28, -1, 0, 120}},
     {"s_length", "Length", 21, -1, Kind::Value, 127, 21, {29, -1, 0, 120}},
     {"s_level", "Level", 23, -1, Kind::Value, 100, 23, {31}},
     // SOUND: FX sends and drive
-    {"x_delay", "Delay", 84, -1, Kind::Value, 0, 82, {82}},
-    {"x_reverb", "Reverb", 85, -1, Kind::Value, 0, 83, {83}},
-    {"x_chorus", "Chorus", 12, -1, Kind::Value, 0, -1, {}},
-    {"x_drive", "Drive", 57, -1, Kind::Value, 0, 81, {81}},
+    {"x_delay", "Delay", 84, -1, Kind::Value, 0, 82, {82}, 13},
+    {"x_reverb", "Reverb", 85, -1, Kind::Value, 0, 83, {83}, 14},
+    {"x_chorus", "Chorus", 12, -1, Kind::Value, 0, -1, {}, 12},
+    {"x_drive", "Drive", 57, -1, Kind::Value, 0, 81, {81}, 9},
     // LFO 1 and 2
-    {"l1_speed", "LFO1 Spd", 102, 58, Kind::HiRes, 8192, 102, {102}},
-    {"l1_depth", "LFO1 Dep", 109, 59, Kind::HiRes, 8192, 109, {109, 118}},
+    {"l1_speed", "LFO1 Spd", 102, 58, Kind::HiRes, 8192, 102, {102}, 28},
+    {"l1_depth", "LFO1 Dep", 109, 59, Kind::HiRes, 8192, 109, {109, 118}, 29},
     {"l1_dest", "LFO1 Dst", 105, -1, Kind::Dest, 0, 105, {}},
-    {"l1_wave", "LFO1 Wav", 106, -1, Kind::Wave, 0, 106, {106}},
-    {"l2_speed", "LFO2 Spd", 112, 60, Kind::HiRes, 8192, 112, {}},
-    {"l2_depth", "LFO2 Dep", 119, 61, Kind::HiRes, 8192, 119, {}},
+    {"l1_wave", "LFO1 Wav", 106, -1, Kind::Wave, 0, 106, {106}, 111},
+    {"l2_speed", "LFO2 Spd", 112, 60, Kind::HiRes, 8192, 112, {}, 30},
+    {"l2_depth", "LFO2 Dep", 119, 61, Kind::HiRes, 8192, 119, {}, 31},
     {"l2_dest", "LFO2 Dst", 115, -1, Kind::Dest, 0, 115, {}},
-    {"l2_wave", "LFO2 Wav", 116, -1, Kind::Wave, 0, 116, {}},
+    {"l2_wave", "LFO2 Wav", 116, -1, Kind::Wave, 0, 116, {}, 117},
     // LFO 3 (added 2026-11-25; its parameters come after Read, see kLegacyCount)
     {"l3_speed", "LFO3 Spd", 78, 62, Kind::HiRes, 8192, -1, {}},
     {"l3_depth", "LFO3 Dep", 86, 63, Kind::HiRes, 8192, -1, {}},
@@ -149,8 +154,8 @@ inline int maxValue(const Def& d)
 
 // The control's CC numbers on this device (an unknown one counts as a Digitakt II).
 // -1: none (no such control; no LSB).
-inline int ccOf(const Def& d, Device dev) { return dev == kDigitakt1 ? d.cc1 : dev == kRytm2 ? d.ar.cc : d.cc; }
-inline int lsbOf(const Def& d, Device dev) { return dev == kDigitakt1 ? -1 : dev == kRytm2 ? d.ar.lsb : d.lsb; }
+inline int ccOf(const Def& d, Device dev) { return dev == kDigitakt1 ? d.cc1 : dev == kRytm2 ? d.ar.cc : dev == kDigitone1 ? d.dn : d.cc; }
+inline int lsbOf(const Def& d, Device dev) { return dev == kDigitakt1 || dev == kDigitone1 ? -1 : dev == kRytm2 ? d.ar.lsb : d.lsb; }
 
 // A 7-bit value as this device takes it (a Rytm's Tune is 40-88, its Start and End 0-120).
 inline int inRange(const Def& d, int v, Device dev)

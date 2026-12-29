@@ -72,6 +72,10 @@ static void testCodec()
         l.ident[2] = makeIdent(kRytm2, "d");
         CHECK(trackPrefix(l, 0) == "DT" && trackPrefix(l, 1) != trackPrefix(l, 2) && trackPrefix(l, 1).rfind("AR", 0) == 0 &&
               trackPrefix(l, 1).size() == 3);
+        l.ident[3] = makeIdent(kDigitone1, "e");
+        CHECK(trackPrefix(l, 3) == "DN" && trackName(4, kDigitone1, trackPrefix(l, 3)) == "DN 4");
+        l.ident[4] = makeIdent(kDigitone2, "f");
+        CHECK(trackPrefix(l, 3) == "DN1" && trackPrefix(l, 4) == "DN2");
         CHECK(trackName(3, kDigitakt2, "DT2") == "DT2 3" && trackName(3, kRytm2, "ARB") == "ARB RS/CP");
 
         // The messages on the MPC's screen: one device as ever, several by name.

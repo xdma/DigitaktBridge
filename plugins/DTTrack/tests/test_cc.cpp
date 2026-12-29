@@ -287,6 +287,49 @@ int main()
         check(s2.inbound(118, 5, w, val, kRytm2) == index("l1_depth") && val == ((64 << 7) | 5), "rytm: inbound LSB 118 is LFO depth's");
     }
 
+    {
+        // The first Digitone: its own numbers (read off a unit, cc_params.h), nothing for what it lacks.
+        using dtb::kDigitone1;
+        Sender s2;
+        Sink k;
+        int w[kCount];
+        for (int i = 0; i < kCount; ++i) w[i] = kDefs[i].def;
+        s2.rebaseline(w);
+        for (int i = 0; i < Sender::kQuietFrames / kBlock + 2; ++i) s2.process(w, 2, kBlock, k, kDigitone1);
+        check(k.got.empty(), "dn1: nothing on load");
+        auto turn = [&](const char* id, int value) {
+            k.got.clear();
+            w[index(id)] = value;
+            for (int i = 0; i < 4; ++i) s2.process(w, 2, kBlock, k, kDigitone1);
+        };
+        struct { const char* id; int v, cc, out; } const sent[] = {
+            {"f_freq", 50, 23, 50}, {"f_reso", 50, 24, 50}, {"f_env", 50, 25, 50}, {"f_decay", 50, 71, 50}, {"a_attack", 50, 104, 50},
+            {"a_decay", 50, 105, 50}, {"a_pan", 50, 10, 50}, {"a_volume", 50, 7, 50}, {"x_delay", 50, 13, 50}, {"x_reverb", 50, 14, 50},
+            {"x_chorus", 50, 12, 50}, {"x_drive", 50, 9, 50}, {"l1_speed", 50 << 7, 28, 50}, {"l1_depth", 50 << 7, 29, 50},
+            {"l1_wave", 3, 111, 3}, {"l2_speed", 50 << 7, 30, 50}, {"l2_depth", 50 << 7, 31, 50}, {"l2_wave", 3, 117, 3}};
+        int count = 0;
+        for (const auto& t : sent)
+        {
+            turn(t.id, t.v);
+            char what[80];
+            std::snprintf(what, sizeof what, "dn1: %s %d is CC %d = %d", t.id, t.v, t.cc, t.out);
+            check(k.got.size() == 1 && k.got[0].ch == 2 && k.got[0].cc == t.cc && k.got[0].v == t.out, what);
+            ++count;
+        }
+        for (const char* id : {"s_tune", "s_start", "s_length", "s_level", "l1_dest", "l2_dest", "l3_speed", "l3_depth", "l3_dest", "l3_wave"})
+        {
+            turn(id, 2);
+            check(k.got.empty() && !available(kDefs[index(id)], 2, kDigitone1), id);
+            ++count;
+        }
+        check(count == kCount, "dn1: every control is in one of the two lists");
+        for (int i = 0; i < Sender::kGuardFrames / kBlock + 2; ++i) s2.process(w, 2, kBlock, k, kDigitone1);
+        int val = 0;
+        check(s2.inbound(23, 60, w, val, kDigitone1) == index("f_freq") && val == 60, "dn1: inbound CC 23 is Freq");
+        check(s2.inbound(74, 2, w, val, kDigitone1) == -1 && s2.inbound(16, 2, w, val, kDigitone1) == -1,
+              "dn1: its filter type (74) and Ratio B (16) are not our Freq and Tune");
+    }
+
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

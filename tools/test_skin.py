@@ -99,7 +99,8 @@ for tab in tabs:
     check(ok and comps[0]["bounds"]["bounds"] == "0 0 1280 628", "%s: a 1280 x 628 background first" % name)
     knobs = [bound_param(e) for e in comps if e["componentData"]["type"] in defs and
              any(c["componentData"]["type"] == "Knob" for c in defs[e["componentData"]["type"]]["componentsData"])]
-    want = [index.get(n, -1) for n in KNOBS[name]]
+    # (FX has Chorus twice: one for the Digitakt II's layout, one for a first Digitone)
+    want = [index.get(n, -1) for n in KNOBS[name] for _ in range(2 if n == "Chorus" else 1)]
     check(knobs == want, "%s: knobs %s" % (name, ", ".join(KNOBS[name])))
     buttons = [e for e in comps if e["componentData"]["type"] == "Button"]
     labels = [e for e in comps if e["componentData"]["type"] == "Label"]
@@ -155,6 +156,11 @@ rytm = index.get("Rytm", -1)
 NOT_RYTM = "IndexedEnabling/0/2/Parameter %d" % rytm
 RYTM_ONLY = "IndexedEnabling/1/2/Parameter %d" % rytm
 check(rytm >= 0, "Rytm parameter exists")
+# a first Digitone (Digitone 1, Model 1 too): 4 tracks, a chorus send, no SRC controls, no READ
+dn1 = index.get("Digitone", -1)
+NOT_DN1 = "IndexedEnabling/0/2/Parameter %d" % dn1
+DN1_ONLY = "IndexedEnabling/1/2/Parameter %d" % dn1
+check(dn1 >= 0, "Digitone parameter exists")
 # build mode (mpc_link.h): the source pads and READ shown at Build 0, the picks and CREATE at Build 1
 build = index.get("Build", -1)
 NORMAL = "IndexedEnabling/0/2/Parameter %d" % build
@@ -179,7 +185,8 @@ for first, mode, what in ((index["Src Main"], NORMAL, "source pads"), (index["Pi
     hidden = [first + t for t in range(9, 17)] + [first + 17, first + 18, first + 19]
     check(all(handles(main_btn[p]) == [DT2_ONLY, mode] for p in hidden),
           "MAIN %s: 9-16, DELAY, REVERB, CHORUS hidden on a DT1" % what)
-    check(all(handles(main_btn[first + t]) == [NOT_RYTM, mode] for t in range(1, 9)), "MAIN %s: 1-8 shown on both Digitakts" % what)
+    check(all(handles(main_btn[first + t]) == [NOT_RYTM] + ([NOT_DN1] if t > 4 else []) + [mode] for t in range(1, 9)),
+          "MAIN %s: 1-8 shown on both Digitakts, 1-4 on a Digitone 1" % what)
     named = {bound_param(e): e for e in main_btns if handles(e) == [RYTM_ONLY, mode]}
     check(sorted(named) == [first + t for t in range(1, 9)] and
           all(rect(named[p]["bounds"]["bounds"]) == rect(main_btn[p]["bounds"]["bounds"]) for p in named) and
@@ -200,7 +207,7 @@ for first, mode, what in ((index["Src Main"], NORMAL, "source pads"), (index["Pi
           "MAIN %s: in the source pads' places" % what)
 kept = [index["Rec"], index["Rec All"], index["Rec Int"], index["Rec Pool"], index["Build"], index["Global"]]
 check(all(handles(main_btn[p]) == [] for p in kept), "MAIN: REC, ALL, INT, POOL, BUILD, GLOBAL always shown")
-check(handles(main_btn[index["Read"]]) == [WITH_MIDI, NOT_RYTM, NORMAL], "MAIN: READ hidden on an audio-only device, on a Rytm and in build mode")
+check(handles(main_btn[index["Read"]]) == [WITH_MIDI, NOT_RYTM, NOT_DN1, NORMAL], "MAIN: READ hidden on an audio-only device, a Rytm, a Digitone 1 and in build mode")
 check(handles(main_btn[index["Create"]]) == [BUILDING] and
       rect(main_btn[index["Create"]]["bounds"]["bounds"]) == rect(main_btn[index["Read"]]["bounds"]["bounds"]),
       "MAIN: CREATE in READ's place, only in build mode")
@@ -217,6 +224,9 @@ def slot(tab, pname):
     return next(e for e in by_tab[tab] if e["componentData"]["type"] in defs and bound_param(e) == index[pname])
 
 
+chorus = [e for e in by_tab["FX"] if e["componentData"]["type"] in defs and bound_param(e) == index["Chorus"]]
+check([handles(e) for e in chorus] == [[DT2_ONLY, WITH_MIDI], [DN1_ONLY, WITH_MIDI]] and
+      chorus[0]["bounds"]["bounds"] == chorus[-1]["bounds"]["bounds"], "FX: Chorus also on a Digitone 1, in the same place")
 check(handles(slot("FX", "Chorus")) == [DT2_ONLY, WITH_MIDI] and
       all(handles(slot("FX", n)) == [WITH_MIDI] for n in ("Delay", "Reverb", "Drive")),
       "FX: only Chorus hidden on a DT1, all hidden on an audio-only device")
@@ -225,9 +235,12 @@ check(all(handles(slot("MAIN", n)) == [] for n in ("Volume", "Extra")) and
       handles(slot("MAIN", "MIDI")) == [WITH_MIDI] and handles(slot("MAIN", "Transpose")) == [NOT_RYTM, WITH_MIDI],
       "MAIN: Volume and Extra always shown, Transpose and MIDI hidden on an audio-only device, Transpose on a Rytm")
 knob_pages = [t for t in KNOBS if t not in ("MAIN", "LFO3", "FX")]
-check(all(handles(slot(t, n)) == ([NOT_RYTM, WITH_MIDI] if t == "LFO2" or n == "LFO1 Dst" else [WITH_MIDI])
+check(all(handles(slot(t, n)) == ([NOT_RYTM] if t == "LFO2" or n == "LFO1 Dst" else []) +
+          ([NOT_DN1] if t == "SRC" or n in ("LFO1 Dst", "LFO2 Dst") else []) + [WITH_MIDI]
           for t in knob_pages for n in KNOBS[t]),
-      "SRC, FLTR, AMP, LFO1, LFO2: knobs hidden on an audio-only device; LFO1 Dst and LFO2 on a Rytm")
+      "SRC, FLTR, AMP, LFO1, LFO2: knobs hidden on an audio-only device; LFO1 Dst and LFO2 on a Rytm; SRC and LFO Dst on a Digitone 1")
+dnotes = [(t, handles(e)) for t, comps in by_tab.items() for e in comps if bound_param(e) == dn1]
+check(dnotes == [("SRC", [DN1_ONLY])], "SRC: the Digitone note, shown only on a Digitone 1; Digitone bound nowhere else")
 rnotes = [(t, handles(e)) for t, comps in by_tab.items() for e in comps if bound_param(e) == rytm]
 check(rnotes == [("LFO2", [RYTM_ONLY])], "LFO2: the Rytm note, shown only on a Rytm; Rytm bound nowhere else")
 for t in KNOBS:
@@ -248,7 +261,7 @@ V2_KEYS = ["version", "acceptsHWFocus", "showWhenDataModelInvalid", "whenVisible
 v2 = [e["bounds"] for e in entries if "additionalInvalidatingHandles" in e["bounds"]]
 check(v2 and all(b["version"] == 2 and list(b.keys()) == V2_KEYS for b in v2), "conditional bounds: version 2, key order")
 qmaps = [m["Q-Links"] for m in ql["Screen Mode Q-Links"]["map"]] + [ql["Program Mode Q-Links"]]
-check(all(model not in q.values() and rytm not in q.values() for q in qmaps), "no Q-Link on Model or Rytm")
+check(all(model not in q.values() and rytm not in q.values() and dn1 not in q.values() for q in qmaps), "no Q-Link on Model, Rytm or Digitone")
 
 # images: all present, memory budget
 images = set(re.findall(r'"(?:image|filmStrip|onImage|offImage|foregroundImage|backgroundImage)": "([^"]+)"', tui_text))

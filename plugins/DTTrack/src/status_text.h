@@ -25,7 +25,7 @@ enum Msg : int
 {
     kStopped = 0, kSearching, kStarting, kUsbError, kConnected, kNoMidiPort, kNoSource,
     kAlsoOnOther, kAlsoInMain, kMainDoubles,
-    kConnectedDt1, kNotOnDt1,   // (appended 2026-11-26: codes are append-only) kNotOnDt1: on a Rytm too
+    kConnectedDt1, kNotOnDt1,   // (appended 2026-11-26: codes are append-only) kNotOnDt1: on a Rytm and a Digitone (1) too
     kAudioOnly,                 // (appended 2026-12-12) connected to an audio-only device (device.h)
     kBuildPick,                 // (appended 2026-12-18) BUILD mode: pair = how many tracks are picked
     kBuilding,                  //   a build runs: pair = tracks made so far
@@ -35,6 +35,7 @@ enum Msg : int
     kConnectedRytm,             // (appended 2026-12-24)
     kNotConnected,              // (appended 2026-12-25) the device this instance plays is not there
     kUsbRefused,                //   it is, but got no USB stream while others run (bridge.h, refused())
+    kConnectedDn1,              // (appended 2026-12-29)
     kNumMsg
 };
 
@@ -74,7 +75,7 @@ inline Status compute(int bridgeState, bool midiPortUp, int midiTrack, uint32_t 
     if ((others & sources::kMain) && (mask & kInMain)) return {kAlsoInMain, lowest(mask & kInMain)};
     if (midiTrack >= 0 && !midiPortUp) return {kNoMidiPort, 0};
     if (audioOnly(dev)) return {kAudioOnly, 0};
-    return {dev == kDigitakt1 ? kConnectedDt1 : dev == kRytm2 ? kConnectedRytm : kConnected, 0};
+    return {dev == kDigitakt1 ? kConnectedDt1 : dev == kRytm2 ? kConnectedRytm : dev == kDigitone1 ? kConnectedDn1 : kConnected, 0};
 }
 
 inline int code(Status s) { return (int) s.msg * 32 + s.pair; }
@@ -101,7 +102,7 @@ inline std::string text(Status s, Device dev = kDigitakt2, const std::string& na
 {
     if (!place.empty())
     {
-        if (s.msg == kConnected || s.msg == kConnectedDt1 || s.msg == kConnectedRytm) return "Connected: " + name + " " + place;
+        if (s.msg == kConnected || s.msg == kConnectedDt1 || s.msg == kConnectedRytm || s.msg == kConnectedDn1) return "Connected: " + name + " " + place;
         if (s.msg == kAudioOnly) return name + " " + place + ": audio only";
     }
     switch (s.msg)
@@ -112,6 +113,7 @@ inline std::string text(Status s, Device dev = kDigitakt2, const std::string& na
         case kUsbError: return "USB error: replug the device";
         case kConnected: return "Connected: Digitakt II";
         case kConnectedDt1: return "Connected: Digitakt 1";
+        case kConnectedDn1: return "Connected: Digitone 1";
         case kConnectedRytm: return "Connected: Rytm MKII (beta)";
         case kAudioOnly: return std::string(deviceName(dev)) + ": audio only (beta)";
         case kNotOnDt1: return pairName(s.pair, dev) + ": not on " + deviceName(smallLayout(dev) ? dev : kDigitakt1);
