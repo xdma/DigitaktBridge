@@ -1,9 +1,11 @@
 // dtrec: feasibility probe. Records every Overbridge output channel of a
-// Digitakt II (or a first Digitakt) for N seconds, using Overwitch's engine, and writes one
+// Digitakt II (or a first Digitakt or Digitone) for N seconds, using Overwitch's engine, and writes one
 // multichannel float WAV at 48 kHz. Also reports the stream rate measured
-// against the wall clock, the size of each delivery, and the process CPU use.
+// against the wall clock, the size of each delivery, the longest wait between two, frames that
+// are zero on every channel, and the process CPU use.
 //
 // Usage: dtrec [seconds] [out.wav] [number]
+// "-" as out.wav: measure only, write no file.
 // It lists the devices it finds; number picks one of them (default 1). Two
 // copies with numbers 1 and 2 measure two streams at once.
 //
@@ -23,8 +25,16 @@
 #include "engine.h"
 #include "dt2_desc.h"
 #include "dt1_desc.h"
+#include "dn1_desc.h"
 
 int debug_level = 0;
+
+// The device with this USB product id, or NULL.
+static const struct ow_device_desc *
+desc_of (int pid)
+{
+  return pid == DT2_DESC.pid ? &DT2_DESC : pid == DT1_DESC.pid ? &DT1_DESC : pid == DN1_DESC.pid ? &DN1_DESC : NULL;
+}
 
 // --- Pieces of Overwitch's overwitch.c / libsamplerate the engine links to ---
 
@@ -84,7 +94,7 @@ now_s (void)
   return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 
-static double t_first = -1, t_last;
+static double t_first = -1, t_last, max_wait;
 static size_t calls, min_call = (size_t) - 1, max_call;
 
 static size_t
@@ -108,7 +118,9 @@ w_write (void *d, const char *buf, size_t size)
   size_t frames = size / (channels * sizeof (float));
   double t = now_s ();
   if (t_first < 0)
-    t_first = t;
+    t_first = t_last = t;
+  if (t - t_last > max_wait)
+    max_wait = t - t_last;
   t_last = t;
   calls++;
   if (frames < min_call)
@@ -185,7 +197,7 @@ main (int argc, char **argv)
   if (getenv ("DTREC_DEBUG"))
     debug_level = atoi (getenv ("DTREC_DEBUG"));
 
-  // Find the wanted one of the Digitakts II and Digitakts (1) by VID/PID.
+  // Find the wanted one of the known devices by VID/PID.
   struct ow_device dev;
   memset (&dev, 0, sizeof dev);
   dev.desc = DT2_DESC;
@@ -202,16 +214,16 @@ main (int argc, char **argv)
     {
       struct libusb_device_descriptor dd;
       libusb_get_device_descriptor (list[i], &dd);
-      if (dd.idVendor == 0x1935 && (dd.idProduct == DT2_DESC.pid || dd.idProduct == DT1_DESC.pid))
+      const struct ow_device_desc *desc = dd.idVendor == 0x1935 ? desc_of (dd.idProduct) : NULL;
+      if (desc)
 	{
 	  int bus = libusb_get_bus_number (list[i]);
 	  int address = libusb_get_device_address (list[i]);
 	  seen++;
-	  printf ("%d: %s at bus %03d address %03d\n", seen,
-		  dd.idProduct == DT1_DESC.pid ? DT1_DESC.name : DT2_DESC.name, bus, address);
+	  printf ("%d: %s at bus %03d address %03d\n", seen, desc->name, bus, address);
 	  if (seen != want)
 	    continue;
-	  dev.desc = dd.idProduct == DT1_DESC.pid ? DT1_DESC : DT2_DESC;
+	  dev.desc = *desc;
 	  dev.vid = dd.idVendor;
 	  dev.pid = dd.idProduct;
 	  dev.bus = bus;
@@ -228,8 +240,8 @@ main (int argc, char **argv)
     }
   if (!found)
     {
-      fprintf (stderr, "No Digitakt II (1935:%04x) or Digitakt (1935:%04x). Is USB CONFIG = Overbridge?\n",
-	       DT2_DESC.pid, DT1_DESC.pid);
+      fprintf (stderr, "No Digitakt II (1935:%04x), Digitakt (1935:%04x) or Digitone (1935:%04x). "
+	       "Is USB CONFIG = Overbridge?\n", DT2_DESC.pid, DT1_DESC.pid, DN1_DESC.pid);
       return 1;
     }
   printf ("recording %s at bus %03d address %03d\n", dev.desc.name, dev.bus, dev.address);
@@ -285,6 +297,22 @@ main (int argc, char **argv)
   if (span > 0)
     printf ("measured rate: %.1f Hz over %.3f s of stream\n",
 	    (cap_frames - max_call) / span, span);
+  printf ("longest wait between deliveries: %.2f ms\n", max_wait * 1e3);
+  size_t zero = 0, run = 0, longest = 0, longest_at = 0;
+  for (size_t i = 0; i < cap_frames; i++)
+    {
+      int c = 0;
+      while (c < channels && cap[i * channels + c] == 0.0f)
+	c++;
+      run = c == channels ? run + 1 : 0;
+      zero += c == channels;
+      if (run > longest)
+	{
+	  longest = run;
+	  longest_at = i + 1 - run;
+	}
+    }
+  printf ("frames zero on every channel: %zu, longest run %zu at frame %zu\n", zero, longest, longest_at);
   printf ("process CPU: %.3f s over %.3f s wall = %.1f%% of one core\n",
 	  cpu, w1 - w0, 100.0 * cpu / (w1 - w0));
 
@@ -308,6 +336,8 @@ main (int argc, char **argv)
     }
 
   ow_engine_destroy (engine);
+  if (!strcmp (out, "-"))
+    return 0;
   if (write_wav (out))
     {
       fprintf (stderr, "cannot write %s\n", out);
