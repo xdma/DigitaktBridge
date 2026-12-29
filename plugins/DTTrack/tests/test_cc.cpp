@@ -305,8 +305,7 @@ int main()
         struct { const char* id; int v, cc, out; } const sent[] = {
             {"f_freq", 50, 23, 50}, {"f_reso", 50, 24, 50}, {"f_env", 50, 25, 50}, {"f_decay", 50, 71, 50}, {"a_attack", 50, 104, 50},
             {"a_decay", 50, 105, 50}, {"a_pan", 50, 10, 50}, {"a_volume", 50, 7, 50}, {"x_delay", 50, 13, 50}, {"x_reverb", 50, 14, 50},
-            {"x_chorus", 50, 12, 50}, {"x_drive", 50, 9, 50}, {"l1_speed", 50 << 7, 28, 50}, {"l1_depth", 50 << 7, 29, 50},
-            {"l1_wave", 3, 111, 3}, {"l2_speed", 50 << 7, 30, 50}, {"l2_depth", 50 << 7, 31, 50}, {"l2_wave", 3, 117, 3}};
+            {"x_chorus", 50, 12, 50}, {"x_drive", 50, 9, 50}, {"l1_wave", 3, 111, 3}, {"l2_wave", 3, 117, 3}};
         int count = 0;
         for (const auto& t : sent)
         {
@@ -314,6 +313,13 @@ int main()
             char what[80];
             std::snprintf(what, sizeof what, "dn1: %s %d is CC %d = %d", t.id, t.v, t.cc, t.out);
             check(k.got.size() == 1 && k.got[0].ch == 2 && k.got[0].cc == t.cc && k.got[0].v == t.out, what);
+            ++count;
+        }
+        struct { const char* id; int cc; } const fine[] = {{"l1_speed", 28}, {"l1_depth", 29}, {"l2_speed", 30}, {"l2_depth", 31}};
+        for (const auto& t : fine)
+        {
+            turn(t.id, (50 << 7) | 5);
+            check(k.got.size() == 2 && k.got[0].cc == t.cc && k.got[0].v == 50 && k.got[1].cc == t.cc + 32 && k.got[1].v == 5, t.id);
             ++count;
         }
         for (const char* id : {"s_tune", "s_start", "s_length", "s_level", "l1_dest", "l2_dest", "l3_speed", "l3_depth", "l3_dest", "l3_wave"})
@@ -326,6 +332,9 @@ int main()
         for (int i = 0; i < Sender::kGuardFrames / kBlock + 2; ++i) s2.process(w, 2, kBlock, k, kDigitone1);
         int val = 0;
         check(s2.inbound(23, 60, w, val, kDigitone1) == index("f_freq") && val == 60, "dn1: inbound CC 23 is Freq");
+        w[index("l1_speed")] = 80 << 7;
+        check(s2.inbound(60, 5, w, val, kDigitone1) == index("l1_speed") && val == ((80 << 7) | 5) &&
+                  s2.inbound(55, 5, w, val, kDigitone1) == -1, "dn1: inbound LSB 60 is LFO1 Spd's; Freq's (55) is not used");
         check(s2.inbound(74, 2, w, val, kDigitone1) == -1 && s2.inbound(16, 2, w, val, kDigitone1) == -1,
               "dn1: its filter type (74) and Ratio B (16) are not our Freq and Tune");
     }

@@ -59,8 +59,10 @@ bool openClient()
 
 bool connectDigitakt()
 {
-    target = A.findClient("Digitakt");   // "Elektron Digitakt" (DT1) or "Digitakt II"
-    if (target < 0) { std::printf("no ALSA client with \"Digitakt\" in its name\n"); return false; }
+    // "Elektron Digitakt" (DT1) or "Digitakt II"; DTMIDI_DEVICE=Digitone for another
+    const char* device = std::getenv("DTMIDI_DEVICE") ? std::getenv("DTMIDI_DEVICE") : "Digitakt";
+    target = A.findClient(device);
+    if (target < 0) { std::printf("no ALSA client with \"%s\" in its name\n", device); return false; }
     const int a = A.connectTo(h, outPort, target, 0);
     const int b = A.connectFrom(h, inPort, target, 0);
     std::printf("Digitakt = client %d; connect out %d, in %d\n", target, a, b);

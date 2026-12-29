@@ -13,7 +13,8 @@
 // its sample END. Its LFO destination codes (0-41) are published nowhere, so LFO1 Dst sends nothing. CCs 16-23
 // are the SYNTH page there, a different parameter on every machine: no control uses them.
 // The first Digitone (Def::dn, 2026-12-29): read off a unit by turning its encoders (Performer, 2026-11-08,
-// devices/digitone/cc.json); its manual (OS 1.44, appendix B) has the same numbers. MSB only, like the first Digitakt.
+// devices/digitone/cc.json); its manual (OS 1.44, appendix B) has the same numbers. It sends an
+// LSB (32 above) with every continuous one, so the LFOs' speed and depth go out with theirs.
 // SRC's four controls and LFO3 have no counterpart. Its LFO destinations are its own (FM operators) and their codes are
 // not checked, so LFO1 Dst and LFO2 Dst send nothing. Its CC 74 is the filter's type, not Freq.
 //
@@ -55,7 +56,7 @@ struct Def
     int def;            // starting value (0..127, 0..16383 for HiRes, a choice index for Dest/Wave)
     int cc1;            // the first Digitakt's CC (no LSB); -1: it has no such control
     Rytm ar;
-    int dn = -1;        // the first Digitone's CC (no LSB); -1: it has no such control
+    int dn = -1;        // the first Digitone's CC (HiRes: its LSB is 32 above); -1: it has no such control
 };
 
 // The order is the controls' order (DTTrack.cpp maps it to parameter indices).
@@ -155,7 +156,11 @@ inline int maxValue(const Def& d)
 // The control's CC numbers on this device (an unknown one counts as a Digitakt II).
 // -1: none (no such control; no LSB).
 inline int ccOf(const Def& d, Device dev) { return dev == kDigitakt1 ? d.cc1 : dev == kRytm2 ? d.ar.cc : dev == kDigitone1 ? d.dn : d.cc; }
-inline int lsbOf(const Def& d, Device dev) { return dev == kDigitakt1 || dev == kDigitone1 ? -1 : dev == kRytm2 ? d.ar.lsb : d.lsb; }
+inline int lsbOf(const Def& d, Device dev)
+{
+    if (dev == kDigitone1) return d.kind == Kind::HiRes && d.dn >= 0 ? d.dn + 32 : -1;
+    return dev == kDigitakt1 ? -1 : dev == kRytm2 ? d.ar.lsb : d.lsb;
+}
 
 // A 7-bit value as this device takes it (a Rytm's Tune is 40-88, its Start and End 0-120).
 inline int inRange(const Def& d, int v, Device dev)
