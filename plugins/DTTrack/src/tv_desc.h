@@ -1,0 +1,52 @@
+// Generated from Overwitch res/devices.json (Tonverk entry).
+#pragma once
+#include "overwitch.h"
+static const struct ow_device_desc TV_DESC = {
+  .pid = 2858,
+  .name = "Tonverk",
+  .version = OW_DEVICE_VERSION_3,
+  .inputs = 2,
+  .outputs = 36,
+  .input_tracks = {
+    {"Assignable L", 4, OW_TRACK_CODE_NONE},
+    {"Assignable R", 4, OW_TRACK_CODE_NONE}
+  },
+  .output_tracks = {
+    {"Main L", 4, OW_TRACK_CODE_NONE},
+    {"Main R", 4, OW_TRACK_CODE_NONE},
+    {"Track 1 L", 4, OW_TRACK_CODE_NONE},
+    {"Track 1 R", 4, OW_TRACK_CODE_NONE},
+    {"Track 2 L", 4, OW_TRACK_CODE_NONE},
+    {"Track 2 R", 4, OW_TRACK_CODE_NONE},
+    {"Track 3 L", 4, OW_TRACK_CODE_NONE},
+    {"Track 3 R", 4, OW_TRACK_CODE_NONE},
+    {"Track 4 L", 4, OW_TRACK_CODE_NONE},
+    {"Track 4 R", 4, OW_TRACK_CODE_NONE},
+    {"Track 5 L", 4, OW_TRACK_CODE_NONE},
+    {"Track 5 R", 4, OW_TRACK_CODE_NONE},
+    {"Track 6 L", 4, OW_TRACK_CODE_NONE},
+    {"Track 6 R", 4, OW_TRACK_CODE_NONE},
+    {"Track 7 L", 4, OW_TRACK_CODE_NONE},
+    {"Track 7 R", 4, OW_TRACK_CODE_NONE},
+    {"Track 8 L", 4, OW_TRACK_CODE_NONE},
+    {"Track 8 R", 4, OW_TRACK_CODE_NONE},
+    {"Bus 1 L", 4, OW_TRACK_CODE_NONE},
+    {"Bus 1 R", 4, OW_TRACK_CODE_NONE},
+    {"Bus 2 L", 4, OW_TRACK_CODE_NONE},
+    {"Bus 2 R", 4, OW_TRACK_CODE_NONE},
+    {"Bus 3 L", 4, OW_TRACK_CODE_NONE},
+    {"Bus 3 R", 4, OW_TRACK_CODE_NONE},
+    {"Bus 4 L", 4, OW_TRACK_CODE_NONE},
+    {"Bus 4 R", 4, OW_TRACK_CODE_NONE},
+    {"Send 1 L", 4, OW_TRACK_CODE_NONE},
+    {"Send 1 R", 4, OW_TRACK_CODE_NONE},
+    {"Send 2 L", 4, OW_TRACK_CODE_NONE},
+    {"Send 2 R", 4, OW_TRACK_CODE_NONE},
+    {"Send 3 L", 4, OW_TRACK_CODE_NONE},
+    {"Send 3 R", 4, OW_TRACK_CODE_NONE},
+    {"In A", 4, OW_TRACK_CODE_NONE},
+    {"In B", 4, OW_TRACK_CODE_NONE},
+    {"Click & Preview L", 4, OW_TRACK_CODE_NONE},
+    {"Click & Preview R", 4, OW_TRACK_CODE_NONE}
+  },
+};

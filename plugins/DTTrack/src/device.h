@@ -11,11 +11,21 @@
 //   - Other CC numbers for AMP and the FX sends, two LFOs, no chorus (cc_params.h).
 //   - SysEx (ping id 12, sample names) and USB interfaces as on the Digitakt II.
 //
-// Audio-only devices (beta, 2026-12-12): units DT Track has never been tested on. Only their
-// Overbridge audio is played; no notes, CCs or SysEx go to them and the skin hides the knobs and
-// says so (status_text.h, kAudioOnly). Their MIDI needs the unit on the desk to be checked.
-//   - Digitone II: Overbridge protocol 2.1 with exactly the Digitakt II's 42-channel layout
-//     (Overwitch's devices.json, pid 2868), so its frames go into the ring unchanged.
+// Digitone II (beta, never tested on a unit here): audio since 2026-12-12 (users report it works), notes and knobs
+// since 2027-01-01.
+//   - Overbridge: protocol 2.1 with exactly the Digitakt II's 42-channel layout (Overwitch's devices.json, pid 2868),
+//     so its frames go into the ring unchanged.
+//   - 16 tracks take notes, on the channels set for them on the Digitone (out of the box 9-16 may be off, and FX
+//     CONTROL and AUTO on two of them). Its own CC numbers, without LSBs (cc_params.h). Nothing like SRC's Tune, Start,
+//     Length, Level; LFO3 has no CCs. No sample names.
+//
+// Tonverk (beta, 2027-01-01): never tested on a unit. From Overwitch (devices.json, pid 2858) and its manual (OS 1.5.2).
+//   - Overbridge 3: 36 channels (Main, Track 1-8, Bus 1-4, Send 1-3, all L/R, In A, In B, Click & Preview L/R), other USB
+//     transfers (ow_engine.cpp). tv::toCanonical() puts the buses into the ring's pairs 9-12 and the sends into
+//     17-19 (a Digitakt II's returns). Pairs 13-16 are empty; Click & Preview is dropped.
+//   - 8 tracks take notes on channels 1-8; a bus takes none (trackPairs()). Its own CC numbers, without LSBs.
+//   - Nobody has published whether its MIDI port is there next to Overbridge. Without one it plays and the skin hides the
+//     knobs (midiOptional()). No sample names.
 //
 // Analog Rytm MKII (beta, 2026-12-24): never tested on a unit either, but with notes and knobs.
 //   - Overbridge: 12 channels, protocol 2 (Overwitch's devices.json, pid 2888), laid out like a
@@ -48,14 +58,15 @@ enum Device : int   // (projects hold these numbers, units.h: only add at the en
     kNoDevice = 0,   // none seen yet
     kDigitakt1,
     kDigitakt2,
-    kDigitone2,      // audio only (beta)
+    kDigitone2,      // (beta)
     kRytm2,          // Analog Rytm MKII (beta)
     kDigitone1,
-    kLastDevice = kDigitone1,
+    kTonverk,        // (beta)
+    kLastDevice = kTonverk,
 };
 
-// No MIDI to this device: Overbridge audio only.
-inline bool audioOnly(Device d) { return d == kDigitone2; }
+// It may have no MIDI port while it streams: then it is played without notes and knobs.
+inline bool midiOptional(Device d) { return d == kTonverk; }
 
 namespace dt1 {
 
@@ -107,11 +118,35 @@ constexpr int partner(int track) { return track == 2 || track == 6 || track == 8
 
 } // namespace ar2
 
-// The tracks that take MIDI (channel = track): 8 on a Digitakt (1), 4 on a Digitone (1), 12 on a Rytm, 16 on a Digitakt II or
+namespace tv {
+
+constexpr int kOutputs = 36;            // Overbridge output channels
+constexpr int kTracks = 8;
+constexpr uint32_t kPairs = 0x1fffu | (0xfu << 17);   // Main, Track 1-8, Bus 1-4 (9-12), Send 1-3 (17-19), Input (20)
+
+// One Tonverk frame into the Digitakt II's 42 channels.
+inline void toCanonical(const float* in, float* out)
+{
+    for (int c = 0; c < 26; ++c) out[c] = in[c];             // Main, Track 1-8, Bus 1-4
+    for (int c = 26; c < 34; ++c) out[c] = 0.0f;
+    for (int c = 34; c < 42; ++c) out[c] = in[c - 8];        // Send 1-3, In A, In B
+}
+
+// The names of the pairs that are something else on a Digitakt II (nullptr: none).
+inline const char* pairName(int pair)
+{
+    static const char* const kBuses[] = {"Bus 1", "Bus 2", "Bus 3", "Bus 4"};
+    static const char* const kSends[] = {"Send 1", "Send 2", "Send 3"};
+    return pair >= 9 && pair <= 12 ? kBuses[pair - 9] : pair >= 17 && pair <= 19 ? kSends[pair - 17] : nullptr;
+}
+
+} // namespace tv
+
+// The tracks that take MIDI (channel = track): 8 on a Digitakt (1) and a Tonverk, 4 on a Digitone (1), 12 on a Rytm, 16 on a Digitakt II or
 // Digitone II (or none known yet). On a Rytm these are more than its audio pads (see pairsOf).
 inline int trackCount(Device d)
 {
-    return d == kDigitakt1 ? dt1::kTracks : d == kDigitone1 ? dn1::kTracks : d == kRytm2 ? ar2::kTracks : 16;
+    return d == kDigitakt1 ? dt1::kTracks : d == kTonverk ? tv::kTracks : d == kDigitone1 ? dn1::kTracks : d == kRytm2 ? ar2::kTracks : 16;
 }
 
 // The MIDI track of audio pad `pad` (0-based), for MIDI = Auto; -1: none.
@@ -125,18 +160,26 @@ inline int autoTrack(Device d, int pad)
 inline int triggerNote(Device d, int track) { return d == kRytm2 && track >= 0 && track < ar2::kTracks ? track : -1; }
 
 // Does it answer the Digitakt's SysEx for sample names?
-inline bool hasSampleNames(Device d) { return d != kRytm2 && d != kDigitone1 && !audioOnly(d); }
+inline bool hasSampleNames(Device d) { return d == kDigitakt1 || d == kDigitakt2 || d == kNoDevice; }
 
-// 8 tracks at most and no FX returns: the screen of a Digitakt (1), a Rytm and a Digitone (1).
-inline bool smallLayout(Device d) { return d == kDigitakt1 || d == kRytm2 || d == kDigitone1; }
+// 8 tracks at most and no Delay, Reverb and Chorus outputs: the screen of a Digitakt (1), a Rytm, a Digitone (1) and a Tonverk
+// (which adds its buses and sends).
+inline bool smallLayout(Device d) { return d == kDigitakt1 || d == kRytm2 || d == kDigitone1 || d == kTonverk; }
 
 // The Overbridge pairs this device has (bit s = pair s, as in source_set.h).
-inline uint32_t pairsOf(Device d) { return d == kDigitone1 ? dn1::kPairs : smallLayout(d) ? dt1::kPairs : (1u << 21) - 1; }
+inline uint32_t pairsOf(Device d)
+{
+    return d == kDigitone1 ? dn1::kPairs : d == kTonverk ? tv::kPairs : smallLayout(d) ? dt1::kPairs : (1u << 21) - 1;
+}
+
+// The pairs that count as tracks: what MIDI = Auto looks at, and (those the device has) what BUILD picks by itself. Not a
+// Tonverk's buses: they take no notes, and a track sent to a bus is in both.
+inline uint32_t trackPairs(Device d) { return d == kTonverk ? 0x1feu : 0x1fffeu; }
 
 inline const char* deviceName(Device d)
 {
     return d == kDigitakt1 ? "Digitakt 1" : d == kDigitakt2 ? "Digitakt II" : d == kDigitone2 ? "Digitone II"
-           : d == kRytm2 ? "Rytm MKII" : d == kDigitone1 ? "Digitone 1" : "Digitakt";
+           : d == kRytm2 ? "Rytm MKII" : d == kDigitone1 ? "Digitone 1" : d == kTonverk ? "Tonverk" : "Digitakt";
 }
 
 } // namespace dtb

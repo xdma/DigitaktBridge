@@ -770,29 +770,98 @@ int main()
         plugIn(dtb::kDigitakt2);
     }
     {
-        // An audio-only device (Digitone II, device.h): says so on both lines, the skin's flag is set, no MIDI.
-        constexpr int kAudioIdx = 69;
+        // A Tonverk (device.h): its flag, both lines, notes to its 8 tracks, its CCs, its buses, and no MIDI port.
+        constexpr int kAudioIdx = 69, kBuildIdx = 70, kPickIdx = 72, kTonverkIdx = 98, kDn2Idx = 99;
         Plug p;
-        check(paramName(p.e, kAudioIdx) == "Audio Only" && p.e->dispatcher(p.e, effCanBeAutomated, kAudioIdx, 0, nullptr, 0) == 0,
-              "audio_only: a hidden parameter, not automatable");
+        check(paramName(p.e, kTonverkIdx) == "Tonverk" && p.e->dispatcher(p.e, effCanBeAutomated, kTonverkIdx, 0, nullptr, 0) == 0 &&
+                  paramName(p.e, kDn2Idx) == "Digitone II" && p.e->dispatcher(p.e, effCanBeAutomated, kDn2Idx, 0, nullptr, 0) == 0 &&
+                  paramName(p.e, kAudioIdx) == "Audio Only" && p.e->dispatcher(p.e, effCanBeAutomated, kAudioIdx, 0, nullptr, 0) == 0,
+              "tonverk, dn2: hidden parameters, not automatable");
         dtb::testSetState(dtb::kStreaming);
-        plugIn(dtb::kDigitone2);
+        plugIn(dtb::kTonverk);
         clearAutomate();
+        p.process(400);
+        p.sent();
+        auto display = [&](int i) {
+            char text[64] = "";
+            p.e->dispatcher(p.e, effGetParamDisplay, i, 0, text, 0);
+            return std::string(text);
+        };
+        auto value = [&](int i) { return p.e->getParameter(p.e, i); };
+        check(value(kTonverkIdx) == 1.0f && g_automate[kTonverkIdx] >= 1 && value(63) == 1.0f && value(94) == 0.0f && value(97) == 0.0f &&
+                  value(kDn2Idx) == 0.0f && value(kAudioIdx) == 0.0f, "tonverk: Tonverk 1, Model 1, the other flags 0");
+        check(display(kStatusIdx) == "Connected: Tonverk (beta)", "tonverk: the status line");
+        check(display(63) == "Not supported on Tonverk" && display(ccIndex("s_start")) == "n/a" && display(ccIndex("l1_wave")) == "n/a" &&
+                  display(ccIndex("x_delay")) == "Send1 0" && display(ccIndex("x_chorus")) == "Send3 0", "tonverk: what it lacks, and its sends");
+        setSrc(p, 3, true);
+        setSrc(p, 1, false);
+        setSrc(p, 9, true);   // Track 3 and Bus 1: a bus is no track, so Auto still plays Track 3
         p.process(2);
-        char text[64] = "";
-        p.e->dispatcher(p.e, effGetParamDisplay, kAudioIdx, 0, text, 0);
-        check(p.e->getParameter(p.e, kAudioIdx) == 1.0f && g_automate[kAudioIdx] >= 1 && std::string(text) == "Audio only on Digitone II",
-              "audio_only: 1 on a Digitone II, the host is told, the note names the device");
-        check(p.e->getParameter(p.e, 63) == 0.0f, "audio_only: Model stays 0 (the Digitakt II's layout)");
-        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
-        check(std::string(text) == "Digitone II: audio only (beta)", "audio_only: the status line names the device and says audio only");
-        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx + 1, 0, text, 0);
-        check(std::string(text) == "No MIDI: audio only", "audio_only: the sample line says no MIDI");
+        p.sent();
+        p.midi(0x90, 64, 100);
+        p.process(1);
+        auto played = p.sent();
+        check(played.size() == 1 && played[0].kind == dtb::midi::kNoteOn && played[0].channel == 2 && played[0].a == 64, "tonverk: a note goes to Track 3's channel, pitched");
+        p.midi(0x80, 64, 0);
+        p.process(1);
+        p.sent();
+        p.setPlain(ccIndex("x_reverb"), 50, 127);
+        p.process(2);
+        auto out = p.sent();
+        check(out.size() == 1 && out[0].kind == dtb::midi::kCC && out[0].channel == 2 && out[0].a == 45 && out[0].b == 50, "tonverk: Send 2 is CC 45");
+        setSrc(p, 3, false);
+        p.process(2);
+        p.sent();
+        p.midi(0x90, 64, 100);
+        p.process(1);
+        check(p.sent().empty(), "tonverk: a bus alone gets no notes");
+        p.e->setParameter(p.e, kBuildIdx, 1.0f);
+        p.process(2);
+        bool picks = true;
+        for (int s = 0; s < 21; ++s) picks &= (value(kPickIdx + s) > 0.5f) == (s >= 1 && s <= 8);
+        check(picks, "tonverk: BUILD picks Tracks 1-8 by itself, no buses");
+        p.e->setParameter(p.e, kBuildIdx, 0.0f);
+
+        // No MIDI port: after three seconds of stream the knobs give way to a note; they return with the port.
+        setSrc(p, 1, true);
+        setSrc(p, 9, false);
+        dtb::midi::g_state = dtb::midi::kSearching;
+        p.process(2 * 44100 / kBlock);
+        check(value(kAudioIdx) == 0.0f && display(kStatusIdx) == "Connected, MIDI port not found", "tonverk: no port: said at once, the knobs stay for a while");
+        clearAutomate();
+        p.process(2 * 44100 / kBlock);
+        check(value(kAudioIdx) == 1.0f && g_automate[kAudioIdx] >= 1 && display(kAudioIdx) == "No MIDI port on Tonverk", "tonverk: no port for 3 s: the skin is told");
+        dtb::midi::g_state = dtb::midi::kConnected;
+        p.process(2);
+        check(value(kAudioIdx) == 0.0f && display(kStatusIdx) == "Connected: Tonverk (beta)", "tonverk: the port came: the knobs are back");
+
+        // A Digitone II: the Digitakt II's screen, 16 tracks with notes, its CCs. A missing port does not hide its knobs.
+        plugIn(dtb::kDigitone2);
+        p.process(400);
+        p.sent();
+        check(value(kDn2Idx) == 1.0f && value(kTonverkIdx) == 0.0f && value(63) == 0.0f, "dn2: Digitone II 1, Model 0 (the Digitakt II's layout)");
+        check(display(kStatusIdx) == "Connected: Digitone II (beta)" && display(kDn2Idx) == "Not supported on Digitone II" &&
+                  display(ccIndex("s_tune")) == "n/a" && display(ccIndex("l1_dest")) == "n/a" && display(ccIndex("l3_speed")) == "n/a" &&
+                  display(ccIndex("x_delay")) == "0", "dn2: the status line and what it lacks");
+        setSrc(p, 16, true);
+        setSrc(p, 1, false);
+        p.process(2);
+        p.sent();
+        for (const int note : {60, 64}) p.midi(0x90, (uint8_t) note, 100);
+        p.process(1);
+        played = p.sent();
+        check(played.size() == 2 && played[0].channel == 15 && played[0].a == 60 && played[1].a == 64, "dn2: a chord goes to Track 16's channel, pitched");
+        p.setPlain(ccIndex("l1_speed"), 50 << 7 | 5, 16383);
+        p.process(2);
+        out = p.sent();
+        check(out.size() == 1 && out[0].a == 102 && out[0].b == 50, "dn2: LFO speed is CC 102 alone, no LSB (58 is a SYN knob there)");
+        dtb::midi::g_state = dtb::midi::kSearching;
+        p.process(4 * 44100 / kBlock);
+        check(value(kAudioIdx) == 0.0f && display(kStatusIdx) == "Connected, MIDI port not found", "dn2: no port: the status line says so, the knobs stay");
+        dtb::midi::g_state = dtb::midi::kConnected;
         plugIn(dtb::kDigitakt2);
         p.process(2);
-        check(p.e->getParameter(p.e, kAudioIdx) == 0.0f, "audio_only: 0 on a Digitakt II");
-        p.e->dispatcher(p.e, effGetParamDisplay, kStatusIdx, 0, text, 0);
-        check(std::string(text) == "Connected: Digitakt II", "audio_only: a Digitakt II is connected as before");
+        check(value(kDn2Idx) == 0.0f && value(kTonverkIdx) == 0.0f && display(kStatusIdx) == "Connected: Digitakt II", "dn2, tonverk: 0 on a Digitakt II");
         dtb::testSetState(dtb::kStopped);
     }
 

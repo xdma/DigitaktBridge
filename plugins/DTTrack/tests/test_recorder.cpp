@@ -175,6 +175,8 @@ int main()
     CHECK(fileName(1u << 1, "Kick/Hard") == "T01 Kick_Hard");
     CHECK(fileName((1u << 1) | (1u << 2), "Kick") == "T01+T02");
     CHECK(fileName(1u << 16, "") == "T16");
+    CHECK(fileName(1u << 9, nullptr, dtb::kTonverk) == "Bus 1" && fileName(1u << 2 | 1u << 19, nullptr, dtb::kTonverk) == "T02+Send 3" &&
+          fileName(1u << 9, nullptr, dtb::kDigitone2) == "T09");
 
     Slot* a = join();
     Slot* b = join();

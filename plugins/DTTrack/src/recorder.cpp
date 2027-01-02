@@ -398,7 +398,7 @@ std::string memberName(const Take& t, const Slot& s, int unit, const UnitList& l
     if (identDevice(list.ident[unit]) == kRytm2)
         for (int pad = 1; pad <= 8; ++pad)
             if (mask == (1u << pad)) std::snprintf(sample, sizeof sample, "%s", ar2::kPadNames[pad - 1]);
-    const std::string base = (several ? unitTag(list, unit) + " " : "") + fileName(mask, sample);
+    const std::string base = (several ? unitTag(list, unit) + " " : "") + fileName(mask, sample, identDevice(list.ident[unit]));
     std::string name = base;
     for (int n = 2;; ++n)
     {
@@ -697,7 +697,7 @@ std::string lineText()
     return g_line;
 }
 
-std::string fileName(uint32_t mask, const char* sample)
+std::string fileName(uint32_t mask, const char* sample, Device dev)
 {
     static const char* kReturns[4] = {"Delay", "Reverb", "Chorus", "Input"};
     std::string name;
@@ -709,12 +709,17 @@ std::string fileName(uint32_t mask, const char* sample)
         {
             char buf[8];
             std::snprintf(buf, sizeof buf, "T%02d", t);
-            add(buf);
+            const char* bus = dev == kTonverk ? tv::pairName(t) : nullptr;
+            add(bus ? bus : buf);
             ++tracks;
             track = t;
         }
     for (int r = 0; r < 4; ++r)
-        if ((mask >> (17 + r)) & 1u) add(kReturns[r]);
+        if ((mask >> (17 + r)) & 1u)
+        {
+            const char* send = dev == kTonverk ? tv::pairName(17 + r) : nullptr;
+            add(send ? send : kReturns[r]);
+        }
     if (name.empty()) name = "Empty";
     if (tracks == 1 && mask == (1u << track) && sample && *sample) name += std::string(" ") + sample;
     for (char& c : name)

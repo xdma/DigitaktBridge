@@ -387,13 +387,16 @@ int main()
     check(w.state(1) == kSearching && w.state(0) == kConnected && g.closes == closes + 1 && w.sampleName(0, 0, name, sizeof name),
           "unplugged: only that device's client closes");
 
-    // Another device takes that place, a Digitone II: audio only, so no connection at all.
-    g.other = 30;
-    const int opens = g.opens;
-    w.setUnit(1, kDigitone2, kOtherUsb);
+    // Another device takes that place, a Tonverk without a MIDI port: looked for again and again, no connection.
+    w.setUnit(1, kTonverk, kOtherUsb);
     clock.t += Worker::kRetryMs + 10;
     run(w, clock, 5);
-    check(w.state(1) == kSearching && g.opens == opens && !handleTo(30), "audio only: no MIDI connection");
+    check(w.state(1) == kSearching && !handleTo(30), "no port: no MIDI connection");
+    // The port appears later: connected, and nothing is asked of it (no sample names).
+    g.other = 30;
+    clock.t += Worker::kRetryMs + 10;
+    run(w, clock, 150);
+    check(w.state(1) == kConnected && handleTo(30) && !w.sampleName(1, 0, name, sizeof name), "the port appears: connected, no sample names");
 
     // Two of one model: told apart by the USB address alone.
     w.setUnit(1, kDigitakt2, kOtherUsb);

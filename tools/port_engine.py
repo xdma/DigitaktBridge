@@ -4,7 +4,7 @@
 The SDK build compiles only src/*.cpp as C++17, so the C engine needs small changes:
 casts from void*, a field named `private`, the hotplug code (unused, needs GPL overwitch.c),
 and the MIDI-preserving USB setup (do not detach the kernel MIDI driver or reset the
-configuration when configuration 1 is already active).
+configuration when configuration 1 is already active). Overbridge 3 (Tonverk) also gets port_v3()'s.
 
 Usage: python3 tools/port_engine.py   (from the repository root)
 Reads third_party/overwitch/engine.{c,h}, writes plugins/DTTrack/src/ow_engine.{cpp,h}.
@@ -28,7 +28,114 @@ def sub(text, old, new, count=1):
 def port_header(h):
     h = sub(h, "uint8_t private[OB2_PRIVATE_LEN];", "uint8_t priv[OB2_PRIVATE_LEN];")
     h = sub(h, '#include "utils.h"', '#include "ow_utils.h"')
+    # Overbridge 3: the clock delay line is the engine's own (port_v3()).
+    h = sub(h, "  int v3_streaming_started;\n", """  int v3_streaming_started;
+  //MPC plugin change: these were static variables, shared by every engine.
+  uint16_t v3_clock_fifo[256];
+  uint8_t v3_fifo_head;
+  uint8_t v3_fifo_tail;
+""")
     return h
+
+
+def port_v3(c):
+    """Overbridge 3 in a process that must not crash and may run two engines."""
+    # One delay line per engine. Only its USB thread touches it, so it needs no lock.
+    c = sub(c, """/* Clock reflection delay line for V3 synchronization. */
+static uint16_t v3_clock_fifo[256];
+static uint8_t v3_fifo_head = 0;
+static uint8_t v3_fifo_tail = 0;
+static pthread_mutex_t v3_fifo_lock = PTHREAD_MUTEX_INITIALIZER;
+""", "")
+    c = re.sub(r"(?m)^\s*pthread_mutex_(?:un)?lock \(&v3_fifo_lock\);\n", "", c)
+    c = re.sub(r"\bv3_(clock_fifo|fifo_head|fifo_tail)\b", r"engine->v3_\1", c)
+
+    # Count the transfers in flight, as version 1 does. Upstream waits for one event and then frees them all.
+    for d, name in (("in", "IN"), ("out", "OUT")):
+        c = sub(c, """      int err = libusb_submit_transfer (engine->usb.xfr_audio_%s_q[i]);
+      if (err)
+	{
+""" % d, """      int err = libusb_submit_transfer (engine->usb.xfr_audio_%s_q[i]);
+      if (!err)
+	engine->usb.xfrs_in_flight++;	//MPC plugin change
+      else
+	{
+""" % d)
+        c = sub(c, """cb_xfr_audio_%s_v3 (struct libusb_transfer *xfr)
+{
+  struct ow_engine *engine = (struct ow_engine *) xfr->user_data;
+""" % d, """cb_xfr_audio_%s_v3 (struct libusb_transfer *xfr)
+{
+  struct ow_engine *engine = (struct ow_engine *) xfr->user_data;
+  engine->usb.xfrs_in_flight--;	//MPC plugin change
+""" % d)
+    c = sub(c, """      int err = libusb_submit_transfer (xfr);
+      if (err)
+	{
+	  error_print ("o2h (v3)""", """      int err = libusb_submit_transfer (xfr);
+      if (!err)
+	engine->usb.xfrs_in_flight++;	//MPC plugin change
+      else
+	{
+	  error_print ("o2h (v3)""")
+    c = sub(c, """      const int err = libusb_submit_transfer (xfr);
+
+      if (err)
+	{
+	  error_print ("h2o (v3)""", """      const int err = libusb_submit_transfer (xfr);
+
+      if (!err)
+	engine->usb.xfrs_in_flight++;	//MPC plugin change
+      else
+	{
+	  error_print ("h2o (v3)""")
+    c = sub(c, """//Overbridge 1 streams start later as""", """//MPC plugin change: cancel what is queued and let every callback run before the transfers are freed.
+static void
+stop_v3 (struct ow_engine *engine)
+{
+  struct timeval tv = { 0, 100000 };
+
+  for (int i = 0; i < OB3_TRANSFERS; i++)
+    {
+      libusb_cancel_transfer (engine->usb.xfr_audio_in_q[i]);
+      libusb_cancel_transfer (engine->usb.xfr_audio_out_q[i]);
+    }
+
+  for (int i = 0; i < 10 && engine->usb.xfrs_in_flight > 0; i++)
+    libusb_handle_events_timeout_completed (engine->usb.context, &tv, NULL);
+
+  if (engine->usb.xfrs_in_flight > 0)
+    error_print ("%d USB transfers could not be cancelled", engine->usb.xfrs_in_flight);
+}
+
+//Overbridge 1 streams start later as""")
+    c = sub(c, """  .prepare = prepare_v3,
+  .start = NULL,
+  .stop = stop_v2_v3,""", """  .prepare = prepare_v3,
+  .start = NULL,
+  .stop = stop_v3,""")
+    # Transfers still queued after that belong to libusb until the device is closed: free them after it.
+    free_loop = """  for (int i = 0; i < OB3_TRANSFERS; i++)
+    {
+      if (engine->usb.xfr_audio_in_q[i])
+	libusb_free_transfer (engine->usb.xfr_audio_in_q[i]);
+      if (engine->usb.xfr_audio_out_q[i])
+	libusb_free_transfer (engine->usb.xfr_audio_out_q[i]);
+      engine->usb.xfr_audio_in_q[i] = NULL;
+      engine->usb.xfr_audio_out_q[i] = NULL;
+    }
+
+"""
+    i = c.index("usb_shutdown_v3 (struct ow_engine *engine)\n{")
+    j = c.index("\n}\n", i)
+    f = sub(c[i:j], free_loop, "")
+    close = "    libusb_close (engine->usb.device_handle);\n"
+    f = sub(f, close, close + "  //MPC plugin change: after closing, not before.\n" + free_loop)
+    c = c[:i] + f + c[j:]
+
+    # A device that does not answer must not hold up the thread that runs the other devices.
+    c = sub(c, "request, 0, 0, dst, len, 0);", "request, 0, 0, dst, len, 1000);")
+    return c
 
 
 def port_source(c):
@@ -50,6 +157,8 @@ def port_source(c):
     c = sub(c, "(void *) engine->h2o_resampler_buf, bytes);", "(char *) engine->h2o_resampler_buf, bytes);")
     c = sub(c, "buf = calloc (engine->blocks_per_transfer, blk_len);",
             "buf = (uint8_t *) calloc (engine->blocks_per_transfer, blk_len);")
+    c = re.sub(r"(engine->usb\.xfr_audio_(?:in|out)_data_q\[i\] =\s*)malloc", r"\1(uint8_t *) malloc", c)
+    c = re.sub(r"(engine->(?:h2o_transfer|o2h_transfer|h2o_resampler)_buf = )malloc", r"\1(float *) malloc", c)
     for f in ("h2o_transfer_buf", "o2h_transfer_buf"):
         c = sub(c, "engine->%s = calloc (1, " % f, "engine->%s = (float *) calloc (1, " % f)
     c = sub(c, "engine->h2o_resampler_buf = calloc (1, ", "engine->h2o_resampler_buf = (float *) calloc (1, ")
@@ -60,6 +169,9 @@ def port_source(c):
             "ret = (ow_err_t) ow_engine_init_mem_v2 (engine, blocks_per_transfer);")
     c = sub(c, "ret = ow_engine_init_mem_v1 (engine, blocks_per_transfer);",
             "ret = (ow_err_t) ow_engine_init_mem_v1 (engine, blocks_per_transfer);")
+    c = port_v3(c)
+    c = sub(c, "ret = ow_engine_init_mem_v3 (engine, blocks_per_transfer);",
+            "ret = (ow_err_t) ow_engine_init_mem_v3 (engine, blocks_per_transfer);")
     # C `inline` definitions are external in C99 here; in C++ they would not be emitted.
     c = re.sub(r"(?m)^inline ", "", c)
     # wrong-typed field in struct, renamed in the header
@@ -103,7 +215,7 @@ def main():
     c = open(os.path.join(SRC, "engine.c")).read()
     banner = ("// GENERATED by tools/port_engine.py from Overwitch's %s (MIT licence,\n"
               "// header below). Do not edit by hand; change the script instead.\n")
-    guard_on = "#if defined(__linux__)\n"
+    guard_on = "#if defined(__linux__) || defined(DTB_ENGINE_TEST)   // (the Mac test: tests/test_engine.cpp)\n"
     guard_off = "\n#endif // __linux__\n"
     open(os.path.join(DST, "ow_engine.h"), "w").write(banner % "engine.h" + port_header(h))
     open(os.path.join(DST, "ow_engine.cpp"), "w").write(

@@ -58,6 +58,9 @@ SWITCH_X, SWITCH_W = 1048, 120
 DEVICE_Y = PAD_Y - PAD_H - GAP   # DEVICE, over READ
 RYTM_PADS = ["BD", "SD", "RS/CP", "BT", "LT", "MT/HT", "CH/OH", "CY/CB"]   # an Analog Rytm's 8 outputs, on pads 1-8
 BUSES = [("MAIN", 0), ("DELAY", 17), ("REVERB", 18), ("CHORUS", 19), ("INPUT", 20)]
+# A Tonverk: its buses under pads 1-8, its sends where a Digitakt II has the returns.
+TONVERK_BUS_W = 2 * PAD_W + GAP
+TONVERK_ROW = [("MAIN", 0), ("SEND 1", 17), ("SEND 2", 18), ("SEND 3", 19), ("INPUT", 20)]
 SWITCH_GREY = "#9a9a9c"
 REC_X, DRIVE_W = 160, 170   # the RECORD section: REC after the title, the drive switch wider for its word
 
@@ -164,14 +167,14 @@ def main():
     if len(index) != len(names):
         sys.exit("parameter names are not unique")
     needed = [n for page in KNOBS.values() for n in page] + ["Status", "Sample", "Read", "Model", "Src Main", "Src Input", "MIDI", "Global", "Rec", "Rec All", "Rec Int", "Rec Line", "Audio Only",
-                                                            "Build", "Create", "Pick Main", "Pick Input", "Rec Pool", "Rytm", "Device", "Devices", "Digitone"]
+                                                            "Build", "Create", "Pick Main", "Pick Input", "Rec Pool", "Rytm", "Device", "Devices", "Digitone", "Tonverk", "Digitone II"]
     missing = [n for n in needed if n not in index]
     if missing:
         sys.exit("no parameter named %s in params.json" % missing)
     if "Invert" in index and not into_build:
         sys.exit("params.json is from the DTTRACK_TEST_INVERT build: use --into-build (skins/ is for the normal build)")
     choice = {i for i, p in enumerate(plist) if p.get("kind") == "choice"}
-    # Model (1 with a first Digitakt, a Rytm or a first Digitone): what they lack is shown only at 0, the LFO3 note only at 1.
+    # Model (1 with a first Digitakt, a Rytm, a first Digitone or a Tonverk): what they lack is shown only at 0, the LFO3 note only at 1.
     dt2_only = ["IndexedEnabling/0/2/Parameter %d" % index["Model"]]
     dt1_only = ["IndexedEnabling/1/2/Parameter %d" % index["Model"]]
     # Rytm (1 with an Analog Rytm, where Model is 1 too): pads 1-8 carry its outputs' names; Transpose, READ, LFO1's
@@ -184,7 +187,16 @@ def main():
     not_dn1 = ["IndexedEnabling/0/2/Parameter %d" % index["Digitone"]]
     dn1_only = ["IndexedEnabling/1/2/Parameter %d" % index["Digitone"]]
     NOT_ON_DN1 = {"LFO1 Dst", "LFO2 Dst"} | set(KNOBS["SRC"])
-    # Audio Only (1 with an audio-only device, device.h): what sends MIDI is hidden (the knobs, Transpose,
+    # Tonverk (1 with a Tonverk, where Model is 1 too): buses and sends on MAIN, three sends on FX; READ and the
+    # controls it has no CCs for are hidden.
+    not_tv = ["IndexedEnabling/0/2/Parameter %d" % index["Tonverk"]]
+    tv_only = ["IndexedEnabling/1/2/Parameter %d" % index["Tonverk"]]
+    NOT_ON_TV = {"Start", "Length", "LFO1 Dst", "LFO1 Wav", "LFO2 Dst", "LFO2 Wav"}
+    # Digitone II (1 with one; Model is 0, it has the Digitakt II's pads): READ and the controls it lacks are hidden.
+    not_dn2 = ["IndexedEnabling/0/2/Parameter %d" % index["Digitone II"]]
+    dn2_only = ["IndexedEnabling/1/2/Parameter %d" % index["Digitone II"]]
+    NOT_ON_DN2 = {"LFO1 Dst", "LFO2 Dst"} | set(KNOBS["SRC"]) | set(KNOBS["LFO3"])
+    # Audio Only (1 with a Tonverk that has no MIDI port, device.h): what sends MIDI is hidden (the knobs, Transpose,
     # MIDI, READ) and each knob page says why instead.
     with_midi = ["IndexedEnabling/0/2/Parameter %d" % index["Audio Only"]]
     audio_only = ["IndexedEnabling/1/2/Parameter %d" % index["Audio Only"]]
@@ -260,12 +272,17 @@ def main():
                         # pads 9-16's row, side by side (a second button on the same parameter each).
                         comps.append(button("%sBus %s DT1" % (label, caption), first + s, on, off, "%d %d %d %d" %
                                             (PAD_X + (1 if s else 0) * (BUS_W + GAP), PAD_Y + PAD_H + GAP, BUS_W, PAD_H),
-                                            dt1_only + mode))
+                                            dt1_only + not_tv + mode))
+                row = [("BUS %d" % n, 8 + n, PAD_X + (n - 1) * (TONVERK_BUS_W + GAP), PAD_Y + PAD_H + GAP, TONVERK_BUS_W) for n in range(1, 5)]
+                row += [(caption, s, PAD_X + i * (BUS_W + GAP), BUS_Y, BUS_W) for i, (caption, s) in enumerate(TONVERK_ROW)]
+                for caption, s, x, y, w in row:
+                    on, off = captioned("%sbus_%s" % (prefix, caption.lower().replace(" ", "")), w, PAD_H, caption, accent_now)
+                    comps.append(button("%s%s TV" % (label, caption), first + s, on, off, "%d %d %d %d" % (x, y, w, PAD_H), tv_only + mode))
             for i, (caption, pname) in enumerate((("READ", "Read"), ("GLOBAL", "Global"))):
                 on, off = captioned("sw_" + caption.lower(), SWITCH_W, PAD_H, caption, SWITCH_GREY)
                 comps.append(button("Switch " + caption, index[pname], on, off, "%d %d %d %d" %
                                     (SWITCH_X, PAD_Y + i * (PAD_H + GAP), SWITCH_W, PAD_H),
-                                    with_midi + not_rytm + not_dn1 + normal if pname == "Read" else None))
+                                    with_midi + not_rytm + not_dn1 + not_tv + not_dn2 + normal if pname == "Read" else None))
             # DEVICE: every tap plays the next device. A press, not a state, so it looks the same on and off.
             png("sw_device.png", dt_art.pad(SWITCH_W, PAD_H, False, SWITCH_GREY, masks[dt_art.caption_spec("DEVICE")]))
             comps.append(button("Switch DEVICE", index["Device"], "sw_device.png", "sw_device.png",
@@ -306,22 +323,27 @@ def main():
             lacking = name == "LFO3" or pname == "Chorus"
             invalid = ((dt2_only if lacking else []) + (not_rytm if pname in NOT_ON_RYTM else []) +
                        (not_dn1 if pname in NOT_ON_DN1 else []) +
+                       (not_tv if pname in NOT_ON_TV else []) + (not_dn2 if pname in NOT_ON_DN2 else []) +
                        ([] if pname in MAIN_AUDIO else with_midi))
             comps.append(slot_entry(pname, knob_type(accent, p), p, x, invalid or None))
             if pname == "Chorus":
                 comps.append(slot_entry(pname + " DN1", knob_type(accent, p), p, x, dn1_only + with_midi))
+                comps.append(slot_entry(pname + " TV", knob_type(accent, p), p, x, tv_only + with_midi))
         if name != "MAIN":
             comps.append(value_label("Audio Note", index["Audio Only"], "23 %d 1238 60" % (SLOT_Y + 40), 34.0, "ffffffff",
                                      "horizontallyCentred verticallyCentred", audio_only))
         if name == "SRC":
             comps.append(value_label("Digitone Note", index["Digitone"], "23 %d 1238 60" % (SLOT_Y + 40), 34.0, "ffffffff",
                                      "horizontallyCentred verticallyCentred", dn1_only))
+        if name in ("SRC", "LFO3"):
+            comps.append(value_label("Digitone II Note", index["Digitone II"], "23 %d 1238 60" % (SLOT_Y + 40), 34.0, "ffffffff",
+                                     "horizontallyCentred verticallyCentred", dn2_only))
         if name == "LFO2":
             comps.append(value_label("Rytm Note", index["Rytm"], "23 %d 1238 60" % (SLOT_Y + 40), 34.0, "ffffffff",
                                      "horizontallyCentred verticallyCentred", rytm_only))
         if name == "LFO3":
             comps.append(value_label("Note", index["Model"], "23 %d 1238 60" % (SLOT_Y + 40), 34.0, "ffffffff",
-                                     "horizontallyCentred verticallyCentred", dt1_only))
+                                     "horizontallyCentred verticallyCentred", dt1_only + with_midi))
         tabs.append(tab(name, n, comps))
 
     repl = [{"key": "Parameter %d" % i, "value": plist[i]["choices"]} for i in sorted(choice) if plist[i].get("choices")]

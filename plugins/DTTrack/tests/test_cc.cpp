@@ -216,7 +216,6 @@ int main()
         check(s1.inbound(59, 5, w, val, kDigitakt1) == -1, "dt1_cc_map: no LSBs on a DT1");
         check(s1.inbound(12, 5, w, val, kDigitakt1) == -1, "dt1_cc_map: CC 12 is not chorus on a DT1");
         check(s1.inbound(81, 40, w, val, dtb::kNoDevice) == -1, "no_device: inbound CCs are ignored while no Digitakt is found");
-        check(s1.inbound(81, 40, w, val, dtb::kDigitone2) == -1, "audio_only: inbound CCs are ignored on a Digitone II");
         int dt1Codes = 0;
         for (int i = 0; i < kDestCount; ++i) dt1Codes += kDestCodes1[i] >= 0;
         check(dt1Codes == 29, "dt1_cc_map: None + the 28 destinations the DT1's DEST encoder sent");
@@ -228,15 +227,6 @@ int main()
         s1.process(w, 0, kBlock, k1, dtb::kDigitakt2);
         s1.process(w, 0, kBlock, k1, dtb::kDigitakt2);
         check(k1.got.empty(), "dt1_cc_map: no device known, then a new one: no sends");
-
-        // An audio-only device: nothing goes out, however the knobs turn.
-        k1.got.clear();
-        for (int i = 0; i < 4; ++i)
-        {
-            w[index("f_freq")] = 40 + i;
-            s1.process(w, 0, kBlock * 1000, k1, dtb::kDigitone2);
-        }
-        check(k1.got.empty(), "audio_only: no CCs to a Digitone II");
     }
 
     {
@@ -337,6 +327,53 @@ int main()
                   s2.inbound(55, 5, w, val, kDigitone1) == -1, "dn1: inbound LSB 60 is LFO1 Spd's; Freq's (55) is not used");
         check(s2.inbound(74, 2, w, val, kDigitone1) == -1 && s2.inbound(16, 2, w, val, kDigitone1) == -1,
               "dn1: its filter type (74) and Ratio B (16) are not our Freq and Tune");
+    }
+
+    {
+        // The Digitone II and the Tonverk (their manuals, cc_params.h): every control's number, no LSB ever, nothing for
+        // what they lack.
+        struct Row { const char* id; int dn2, tv; };
+        const Row rows[] = {
+            {"f_freq", 16, 74}, {"f_reso", 17, 75}, {"f_env", 24, 77}, {"f_decay", 21, 71}, {"a_attack", 84, 83}, {"a_decay", 86, 85},
+            {"a_pan", 89, 10}, {"a_volume", 90, 89}, {"s_tune", -1, 16}, {"s_start", -1, -1}, {"s_length", -1, -1}, {"s_level", -1, 95},
+            {"x_delay", 30, 44}, {"x_reverb", 31, 45}, {"x_chorus", 29, 46}, {"x_drive", 81, 88},
+            {"l1_speed", 102, 102}, {"l1_depth", 109, 104}, {"l1_dest", -1, -1}, {"l1_wave", 106, -1},
+            {"l2_speed", 111, 105}, {"l2_depth", 118, 107}, {"l2_dest", -1, -1}, {"l2_wave", 115, -1},
+            {"l3_speed", -1, -1}, {"l3_depth", -1, -1}, {"l3_dest", -1, -1}, {"l3_wave", -1, -1}};
+        check(sizeof rows / sizeof rows[0] == (size_t) kCount, "dn2, tonverk: every control is in the table");
+        for (const dtb::Device dev : {dtb::kDigitone2, dtb::kTonverk})
+        {
+            const std::string name = dev == dtb::kTonverk ? "tonverk: " : "dn2: ";
+            Sender s2;
+            Sink k;
+            int w[kCount];
+            for (int i = 0; i < kCount; ++i) w[i] = kDefs[i].def;
+            s2.rebaseline(w);
+            for (int i = 0; i < Sender::kQuietFrames / kBlock + 2; ++i) s2.process(w, 5, kBlock, k, dev);
+            check(k.got.empty(), (name + "nothing on load").c_str());
+            for (const Row& r : rows)
+            {
+                const int i = index(r.id), want = dev == dtb::kTonverk ? r.tv : r.dn2;
+                const Kind kind = kDefs[i].kind;
+                const int value = kind == Kind::HiRes ? (50 << 7) | 5 : kind == Kind::Wave || kind == Kind::Dest ? 3 : 50;
+                k.got.clear();
+                w[i] = value;
+                for (int b = 0; b < 4; ++b) s2.process(w, 5, kBlock, k, dev);
+                const bool right = want < 0 ? k.got.empty() && !available(kDefs[i], value, dev)
+                                            : k.got.size() == 1 && k.got[0].ch == 5 && k.got[0].cc == want && k.got[0].v == (kind == Kind::Wave ? 3 : 50);
+                check(right, (name + r.id).c_str());
+            }
+            for (int i = 0; i < Sender::kGuardFrames / kBlock + 2; ++i) s2.process(w, 5, kBlock, k, dev);
+            bool back = true;
+            for (int cc = 0; cc < 128; ++cc)   // each CC from the device moves the control that sends it, or none
+            {
+                int value = 0, owner = -1;
+                for (const Row& r : rows)
+                    if ((dev == dtb::kTonverk ? r.tv : r.dn2) == cc) owner = index(r.id);
+                back &= s2.inbound(cc, 2, w, value, dev) == owner;
+            }
+            check(back, (name + "its own encoders move the same controls, other CCs none").c_str());
+        }
     }
 
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);

@@ -146,7 +146,7 @@ void Worker::pollOnce()
 void Worker::setUnit(int u, Device d, uint32_t usb)
 {
     Connection& c = connections_[u];
-    if (audioOnly(d) || !usb) d = kNoDevice;
+    if (!usb) d = kNoDevice;
     if (d == kNoDevice) usb = 0;
     if (c.device == d && c.usb == usb) return;
     drainOut();   // what is queued still goes to the old one
