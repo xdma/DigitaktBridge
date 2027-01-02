@@ -1,7 +1,6 @@
 // DT Track - one Digitakt track, live over USB (Overbridge), on an MPC track.
 // Works with a Digitakt II and with the first Digitakt (device.h: 8 mono tracks, no FX returns,
-// other CC numbers; the bridge and cc_params.h hide the differences). Betas: Analog Rytm MKII, and
-// Digitone II (audio only).
+// other CC numbers; the bridge and cc_params.h hide the differences). Betas: Analog Rytm MKII, Digitone II, Tonverk.
 //
 // Put one instance on a plugin track for each Digitakt track you want, pick the
 // Source, and add any MPC insert effects after it. All instances share one USB
@@ -46,6 +45,7 @@
 #include "shared_switch.h"
 #include "mpc_link.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -71,15 +71,15 @@ enum ParamIndex
     kFirstSrc = kAfterFrames,       // the source set: one on/off per Overbridge pair (source_set.h), touch only
     kAfterSrc = kFirstSrc + dtb::kNumSources,
     kMidi = kAfterSrc,              // which Digitakt track MIDI goes to: Auto, Off, Track 1-16
-    kModel,                         // display only: 1 with a first Digitakt, a Rytm or a first Digitone (the skin hides
-                                    // what they lack), else 0
+    kModel,                         // display only: 1 with a first Digitakt, a Rytm, a first Digitone or a Tonverk (the skin
+                                    // hides what they lack), else 0
     kGlobal,                        // GLOBAL: Volume shared with the other instances whose Global is on
     kRec,                           // REC: record this instance
     kRecAll,                        // ALL: record every live instance (linked)
     kRecInt,                        // INT: record to the internal drive (linked)
     kRecLine,                       // display only: the REC line (recorder.h)
-    kAudioOnly,                     // display only: 1 with an audio-only device (device.h): the skin hides the
-                                    // knobs and READ and shows this text instead
+    kAudioOnly,                     // display only: 1 with a Tonverk that has no MIDI port (device.h, midiOptional()): the
+                                    // skin hides the knobs and READ and shows this text instead
     kBuild,                         // BUILD: build mode on MAIN (the pads pick tracks to make; mpc_link.h)
     kCreate,                        // CREATE (build mode): every change makes the picked tracks
     kFirstPick,                     // build mode's picks: one per Overbridge pair, like the source set
@@ -89,6 +89,8 @@ enum ParamIndex
     kDevice,                        // DEVICE: every change plays the next connected device (units.h)
     kDevices,                       // display only: 1 when there is another device to switch to (shows DEVICE)
     kDigitone,                      // display only: 1 with a first Digitone (4 tracks, no SRC controls, no READ)
+    kTonverk,                       // display only: 1 with a Tonverk (its buses and sends, its controls, no READ)
+    kDigitone2,                     // display only: 1 with a Digitone II (no SRC, LFO3 and LFO destination controls, no READ)
 #ifdef DTTRACK_TEST_INVERT
     kInvert,              // test builds only (build.py --define DTTRACK_TEST_INVERT=1): the null test on the MPC
 #endif
@@ -97,6 +99,8 @@ enum ParamIndex
 
 constexpr int kEndParam = kFirstCc + 10;   // Length (cc_params.h), a Rytm's sample END
 static_assert(dtb::cc::kDefs[10].ar.cc == 29, "Length is control 10");
+constexpr int kFirstSend = kFirstCc + 12;  // Delay, Reverb, Chorus: a Tonverk's Send 1-3
+static_assert(dtb::cc::kDefs[12].tv == 44 && dtb::cc::kDefs[14].tv == 46, "the sends are controls 12-14");
 
 constexpr float kDefaultExtraMs = 4.0f;
 // Make-up gain for everything but Main (docs/feasibility.md step 13): the Overbridge track outputs come
@@ -108,6 +112,7 @@ constexpr int kMaxNotifications = 24;     // parameter changes told to the MPC p
 constexpr int kClaimExtraFrames = 11025;  // BUILD: a queued source is applied this long after the load hold
 constexpr int kAppliedSayFrames = 4410;   // ... and the link is told this long after that (100 ms)
 constexpr double kBuildResultSeconds = 5.0;   // how long the status line shows a build's result
+constexpr int kNoPortFrames = 3 * 44100;  // a stream that long without a MIDI port: it has none (the port may come later)
 constexpr int kLoadHoldFrames = 22050;    // after a load the MPC keeps the saved display values this long   // margin to underruns was only 2.5-3 ms at 2 ms
 
 // Volume (dB) to gain; -40 dB on the knob is silence. Main plays at the Digitakt's own level, the rest with
@@ -207,6 +212,8 @@ public:
         addParam(device);
         addParam(displayParam("devices", "Devices", 1));
         addParam(displayParam("digitone", "Digitone", 1));
+        addParam(displayParam("tonverk", "Tonverk", 1));
+        addParam(displayParam("digitone2", "Digitone II", 1));
 #ifdef DTTRACK_TEST_INVERT
         addParam(mpc::boolParam("invert", "Invert", false));
 #endif
@@ -216,7 +223,8 @@ public:
                       "the skin and tests know these indices");
         static_assert(kRec == 65 && kRecAll == 66 && kRecInt == 67 && kRecLine == 68 && kAudioOnly == 69,
                       "the skin and tests know these indices");
-        static_assert(kBuild == 70 && kCreate == 71 && kFirstPick == 72 && kPool == 93 && kRytm == 94 && kDevice == 95 && kDevices == 96 && kDigitone == 97,
+        static_assert(kBuild == 70 && kCreate == 71 && kFirstPick == 72 && kPool == 93 && kRytm == 94 && kDevice == 95 && kDevices == 96 && kDigitone == 97 &&
+                          kTonverk == 98 && kDigitone2 == 99,
                       "the skin and tests know these indices");
         static_assert(dtb::kNumSources == dtb::sources::kNumSources, "one toggle per Overbridge pair");
         addProgram("Track 1", {0, 1, kDefaultExtraMs, 0});   // (the Digitakt controls stay as they are)
@@ -342,12 +350,12 @@ public:
             out = dtb::status::text(statusNow(playedMask(), currentMidiTrack(), dev), dev, dtb::unitName(list, unit), dtb::unitPlace(list, unit));
             return true;
         }
-        if (index == kAudioOnly)   // shown by the skin only on an audio-only device, where the knobs would be
+        if (index == kAudioOnly)   // shown by the skin only while it is 1, where the knobs would be
         {
-            out = std::string("Audio only on ") + dtb::deviceName(dev);
+            out = std::string("No MIDI port on ") + dtb::deviceName(dev);
             return true;
         }
-        if (index == kModel || index == kRytm || index == kDigitone)   // shown by the skin where the knobs a device lacks would be (LFO3, LFO2, SRC)
+        if (index == kModel || index == kRytm || index == kDigitone || index == kTonverk || index == kDigitone2)   // shown by the skin where the knobs a device lacks would be (LFO3, LFO2, SRC)
         {
             out = std::string("Not supported on ") + dtb::deviceName(dev);
             return true;
@@ -379,6 +387,7 @@ public:
             return true;
         }
         if (dev == dtb::kRytm2 && index == kEndParam) std::snprintf(buf, sizeof buf, "End %d", v);   // (its sample END)
+        else if (dev == dtb::kTonverk && index >= kFirstSend && index < kFirstSend + 3) std::snprintf(buf, sizeof buf, "Send%d %d", index - kFirstSend + 1, v);
         else if (dev == dtb::kRytm2 && d.kind == dtb::cc::Kind::Value) std::snprintf(buf, sizeof buf, "%d", v);
         else if (d.kind == dtb::cc::Kind::Bipolar) std::snprintf(buf, sizeof buf, "%d", v - 64);
         else if (d.kind == dtb::cc::Kind::HiRes) std::snprintf(buf, sizeof buf, "%.1f", (v - 8192) / 128.0);
@@ -505,56 +514,25 @@ public:
         if (channel >= 0) dtb::midi::sampleName(unit, channel, nullptr, 0, &serial);
         // What the sample line depends on: the name (its serial) and which case it shows.
         const int midiChoice = getInt(kMidi);
-        const uint32_t tracks = mask & dtb::sources::kTracks;
+        const uint32_t tracks = mask & dtb::trackPairs(dev);
         const bool sharedPad = dev == dtb::kRytm2 && midiChoice == 0 && dtb::ar2::partner(channel) >= 0;
-        const uint32_t lineCase = dtb::audioOnly(dev) ? 27u
-                                  : sharedPad ? (channel == 2 ? 28u : 26u + (uint32_t) channel / 2)   // 28..31: tracks 2, 6, 8, 10
+        const uint32_t lineCase = sharedPad ? (channel == 2 ? 28u : 26u + (uint32_t) channel / 2)   // 28..31: tracks 2, 6, 8, 10
                                   : channel >= 0 ? (uint32_t) channel + 1 : midiChoice == 1 ? 17u
                                   : midiChoice >= 2 && midiChoice - 2 >= dtb::trackCount(dev)
                                     ? 19u + (uint32_t) (midiChoice - 2 - dtb::trackCount(dev))   // 19 on: one per track (the device is in the key too)
                                   : (tracks & (tracks - 1)) ? 18u : 0u;
         const uint64_t sampleKey = (uint64_t) serial << 32 | (uint32_t) (unit + 1) << 16 | (uint32_t) dev << 8 | lineCase;
         tellText(kStatus, status, shownStatus_, told);
-        const int model = dtb::smallLayout(dev) ? 1 : 0;   // (none known yet: the Digitakt II's full screen)
-        if (model != shownModel_ && told < kMaxNotifications)
-        {
-            set(kModel, (float) model);
-            notifyHostParameterChanged(kModel);
-            shownModel_ = model;
-            ++told;
-        }
-        const int rytm = dev == dtb::kRytm2 ? 1 : 0;
-        if (rytm != shownRytm_ && told < kMaxNotifications)
-        {
-            set(kRytm, (float) rytm);
-            notifyHostParameterChanged(kRytm);
-            shownRytm_ = rytm;
-            ++told;
-        }
-        const int digitone = dev == dtb::kDigitone1 ? 1 : 0;
-        if (digitone != shownDigitone_ && told < kMaxNotifications)
-        {
-            set(kDigitone, (float) digitone);
-            notifyHostParameterChanged(kDigitone);
-            shownDigitone_ = digitone;
-            ++told;
-        }
-        const int devices = dtb::canSwitch(dtb::units(), unit) ? 1 : 0;
-        if (devices != shownDevices_ && told < kMaxNotifications)
-        {
-            set(kDevices, (float) devices);
-            notifyHostParameterChanged(kDevices);
-            shownDevices_ = devices;
-            ++told;
-        }
-        const int audioOnly = dtb::audioOnly(dev) ? 1 : 0;
-        if (audioOnly != shownAudioOnly_ && told < kMaxNotifications)
-        {
-            set(kAudioOnly, (float) audioOnly);
-            notifyHostParameterChanged(kAudioOnly);
-            shownAudioOnly_ = audioOnly;
-            ++told;
-        }
+        // The skin's flags (none known yet: the Digitakt II's full screen).
+        tellFlag(kModel, dtb::smallLayout(dev), shownModel_, told);
+        tellFlag(kRytm, dev == dtb::kRytm2, shownRytm_, told);
+        tellFlag(kDigitone, dev == dtb::kDigitone1, shownDigitone_, told);
+        tellFlag(kTonverk, dev == dtb::kTonverk, shownTonverk_, told);
+        tellFlag(kDigitone2, dev == dtb::kDigitone2, shownDigitone2_, told);
+        tellFlag(kDevices, dtb::canSwitch(dtb::units(), unit), shownDevices_, told);
+        const bool noPort = unit >= 0 && dtb::midiOptional(dev) && dtb::state(unit) == dtb::kStreaming && dtb::midi::state(unit) != dtb::midi::kConnected;
+        noPortFrames_ = noPort ? std::min(noPortFrames_ + n, kNoPortFrames) : 0;
+        tellFlag(kAudioOnly, noPortFrames_ >= kNoPortFrames, shownAudioOnly_, told);
         tellText(kSample, sampleKey, shownSample_, told);
         // MPC Link (mpc_link.h): BUILD mode, CREATE, and a source BUILD queued for this new instance.
         stepBuild(pads, dev, n, told);
@@ -633,7 +611,7 @@ private:
         info.name         = "DT Track";
         info.vendor       = "Shostak";
         info.uniqueId     = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);
-        info.version      = 1500;
+        info.version      = 1600;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -705,12 +683,11 @@ private:
     }
 
     // The Digitakt track MIDI goes to (-1: none). Not past this Digitakt's audio tracks: on a first
-    // Digitakt, channels 9-16 belong to its MIDI tracks (and often its FX and Auto channels). None on
-    // an audio-only device.
+    // Digitakt, channels 9-16 belong to its MIDI tracks (and often its FX and Auto channels). Auto does not
+    // count what is no track there (a Tonverk's buses).
     static int midiTrackFor(uint32_t mask, int midiChoice, dtb::Device dev)
     {
-        if (dtb::audioOnly(dev)) return -1;
-        int t = dtb::sources::midiTrack(mask, midiChoice);
+        int t = dtb::sources::midiTrack(mask & dtb::trackPairs(dev), midiChoice);
         if (midiChoice == 0) t = dtb::autoTrack(dev, t);
         return t < dtb::trackCount(dev) ? t : -1;
     }
@@ -750,7 +727,7 @@ private:
             if (build && lastBuild_ == 0)
             {
                 const uint32_t others = slot_ ? slot_->othersMask.load(std::memory_order_relaxed) : 0;
-                const uint32_t missing = dtb::sources::kTracks & dtb::pairsOf(dev) & ~(pads | others);
+                const uint32_t missing = dtb::trackPairs(dev) & dtb::pairsOf(dev) & ~(pads | others);
                 for (int s = 0; s < dtb::kNumSources; ++s) set(kFirstPick + s, ((missing >> s) & 1u) ? 1.0f : 0.0f);
             }
             lastBuild_ = build;
@@ -851,10 +828,19 @@ private:
         shown = key;
         ++told;
     }
+    // A flag the skin hides and shows things by.
+    void tellFlag(int index, bool on, int& shown, int& told)
+    {
+        if ((int) on == shown || told >= kMaxNotifications) return;
+        set(index, on ? 1.0f : 0.0f);
+        notifyHostParameterChanged(index);
+        shown = on;
+        ++told;
+    }
     void forgetShown()
     {
         shownStatus_ = shownSample_ = kNothing;
-        shownModel_ = shownAudioOnly_ = shownRytm_ = shownDevices_ = shownDigitone_ = -1;
+        shownModel_ = shownAudioOnly_ = shownRytm_ = shownDevices_ = shownDigitone_ = shownTonverk_ = shownDigitone2_ = -1;
     }
     dtb::Ident want() const { return slot_ ? slot_->want.load(std::memory_order_acquire) : 0; }
     // The model of the unit this instance plays or waits for (kNoDevice: none seen yet).
@@ -909,6 +895,8 @@ private:
     int shownAudioOnly_ = -1;                    // ... and Audio Only
     int shownRytm_ = -1;                         // ... and Rytm
     int shownDigitone_ = -1;                     // ... and Digitone
+    int shownTonverk_ = -1, shownDigitone2_ = -1;
+    int noPortFrames_ = 0;                       // how long a Tonverk has streamed without a MIDI port
     int displayHold_ = 0;
     int lastRead_ = -1;
     dtb::StreamReader reader_;

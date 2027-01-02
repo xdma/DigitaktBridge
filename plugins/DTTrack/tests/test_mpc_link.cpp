@@ -57,6 +57,8 @@ static void testCodec()
 
     CHECK(trackName(3, dtb::kDigitakt2) == "DT 3" && trackName(17, dtb::kDigitakt1) == "DT Delay" && trackName(0, dtb::kDigitone2) == "DN Main" &&
           trackName(3, dtb::kRytm2) == "AR RS/CP" && trackName(20, dtb::kRytm2) == "AR Input");
+    CHECK(trackName(8, dtb::kTonverk) == "TV 8" && trackName(9, dtb::kTonverk) == "TV Bus 1" && trackName(18, dtb::kTonverk) == "TV Send 2" &&
+          trackName(20, dtb::kTonverk) == "TV Input" && trackName(9, dtb::kDigitone2) == "DN 9");
     {
         // Several devices: the names say which one only where the usual ones would not.
         using namespace dtb;

@@ -4,6 +4,7 @@
 
 Run: python3 tools/test_art.py   (the text checks need macOS's swift; they are skipped without it)
 """
+import hashlib
 import os
 import shutil
 import struct
@@ -86,6 +87,17 @@ try:
     cap = dt_art.cap_image(size)
     check(cap.w == size and px(cap, size / 2, size / 2)[3] > 0.99 and px(cap, 1, 1)[3] == 0.0, "cap: opaque body, clear corners")
 
+    # The SHOSTAK mark: the approved file, whole, symmetric under a half turn as the drawing is, clear margins.
+    with open(dt_art.MARK, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    check(digest == "8750e4963ac3e80c822cf7159dfee0702d4a1e02a6d549d95eb9af7533ca81f3", "mark: the approved file, unchanged")
+    m = raster.svg_mask(dt_art.MARK, 160)
+    at = lambda x, y: m.cov[y * m.w + x]
+    check((m.w, m.h) == (160, 160) and not any(at(i, j) for i in range(160) for j in (0, 159)) and
+          not any(at(j, i) for i in range(160) for j in (0, 159)), "mark: square, nothing touches the edge")
+    check(max(abs(at(x, y) - at(159 - x, 159 - y)) for x in range(160) for y in range(160)) <= 24, "mark: the same after a half turn")
+    check(at(80, 20) == 255 and at(79, 139) == 255 and at(84, 50) == 0 and at(75, 109) == 0, "mark: the two halves and the cut between them")
+
     have_swift = shutil.which("swift") is not None
     if not have_swift:
         print("skip  text checks: no swift (macOS only)")
@@ -102,6 +114,13 @@ try:
             bg = dt_art.background(tab, masks)
             title = sum(1 for y in range(20, 60, 2) for x in range(40, 260, 2) if px(bg, x, y)[0] > 200)
             ok &= bg.w == 1280 and bg.h == 628 and title > 50 and family in ("geometry", "lines")
+            right, size = dt_art.mark_right(tab), dt_art.MARK_SIZE
+            small = raster.svg_mask(dt_art.MARK, size)
+            left, top = right - size, dt_art.MARK_BOTTOM - size
+            solid = [(x, y) for y in range(size) for x in range(size) if small.cov[y * size + x] == 255]
+            whole = len(solid) > 300 and all(min(px(bg, left + x, top + y)[:3]) > 250 for x, y in solid)
+            clear = all(sum(px(bg, x, y)[:3]) < 330 for x in (left - 1, right) for y in range(top, top + size))
+            check(whole and clear and right < 1280, "%s: the mark is white, whole and on the dark ground" % tab)
         check(ok, "backgrounds: 1280 x 628 with the title baked in, for every tab")
 finally:
     shutil.rmtree(tmp)

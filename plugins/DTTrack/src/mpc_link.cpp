@@ -138,6 +138,7 @@ std::string trackName(int source, Device device, const std::string& tag)
 {
     const std::string prefix = (tag.empty() ? trackPrefix(device) : tag) + " ";
     if (device == kRytm2 && source >= 1 && source <= 8) return prefix + ar2::kPadNames[source - 1];
+    if (const char* name = device == kTonverk ? tv::pairName(source) : nullptr) return prefix + name;
     if (source >= 1 && source <= 16) return prefix + std::to_string(source);
     static const char* names[] = {"Main", "Delay", "Reverb", "Chorus", "Input"};
     if (source == 0) return prefix + names[0];

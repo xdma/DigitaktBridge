@@ -1,10 +1,10 @@
 // status_text.h - what DT Track's two text lines on MAIN say.
 //
-// Line 1 (status): the connection (and which Digitakt; an audio-only device says so), a warning that a source this Digitakt
+// Line 1 (status): the connection (and which device), a warning that a source this device
 // does not have is on (a first Digitakt: Track 9-16, Delay, Reverb, Chorus), or a warning that a
 // source of this instance is doubled by another live DT Track (the same pair on both, or Main on one and a track or return on the
 // other: Main holds them already). Line 2 (sample): the MIDI track's sample name, or why no MIDI
-// goes out (on an audio-only device: that it gets no MIDI). The MPC copies display text into 32 bytes: every text here is ASCII and at most 31.
+// goes out. The MPC copies display text into 32 bytes: every text here is ASCII and at most 31.
 //
 // With several devices connected the first line names the unit and its place ("Digitakt II A 1/2", units.h).
 //
@@ -26,7 +26,7 @@ enum Msg : int
     kStopped = 0, kSearching, kStarting, kUsbError, kConnected, kNoMidiPort, kNoSource,
     kAlsoOnOther, kAlsoInMain, kMainDoubles,
     kConnectedDt1, kNotOnDt1,   // (appended 2026-11-26: codes are append-only) kNotOnDt1: on a Rytm and a Digitone (1) too
-    kAudioOnly,                 // (appended 2026-12-12) connected to an audio-only device (device.h)
+    kRetiredAudioOnly,          // (appended 2026-12-12, unused since 2027-01-01: no device is audio only)
     kBuildPick,                 // (appended 2026-12-18) BUILD mode: pair = how many tracks are picked
     kBuilding,                  //   a build runs: pair = tracks made so far
     kBuilt,                     //   the build ended: pair = tracks made
@@ -36,6 +36,8 @@ enum Msg : int
     kNotConnected,              // (appended 2026-12-25) the device this instance plays is not there
     kUsbRefused,                //   it is, but got no USB stream while others run (bridge.h, refused())
     kConnectedDn1,              // (appended 2026-12-29)
+    kConnectedDn2,              // (appended 2027-01-01)
+    kConnectedTonverk,
     kNumMsg
 };
 
@@ -74,8 +76,15 @@ inline Status compute(int bridgeState, bool midiPortUp, int midiTrack, uint32_t 
     if ((mask & sources::kMain) && (others & kInMain)) return {kMainDoubles, lowest(others & kInMain)};
     if ((others & sources::kMain) && (mask & kInMain)) return {kAlsoInMain, lowest(mask & kInMain)};
     if (midiTrack >= 0 && !midiPortUp) return {kNoMidiPort, 0};
-    if (audioOnly(dev)) return {kAudioOnly, 0};
-    return {dev == kDigitakt1 ? kConnectedDt1 : dev == kRytm2 ? kConnectedRytm : dev == kDigitone1 ? kConnectedDn1 : kConnected, 0};
+    switch (dev)
+    {
+        case kDigitakt1: return {kConnectedDt1, 0};
+        case kRytm2: return {kConnectedRytm, 0};
+        case kDigitone1: return {kConnectedDn1, 0};
+        case kDigitone2: return {kConnectedDn2, 0};
+        case kTonverk: return {kConnectedTonverk, 0};
+        default: return {kConnected, 0};
+    }
 }
 
 inline int code(Status s) { return (int) s.msg * 32 + s.pair; }
@@ -85,10 +94,11 @@ inline Status decode(int c)
     return {(Msg) (c / 32), c % 32};
 }
 
-// On a Rytm the pads are named after its outputs.
+// On a Rytm the pads are named after its outputs; a Tonverk has buses and sends.
 inline std::string pairName(int pair, Device dev = kDigitakt2)
 {
     if (dev == kRytm2 && pair >= 1 && pair <= 8) return ar2::kPadNames[pair - 1];
+    if (const char* name = dev == kTonverk ? tv::pairName(pair) : nullptr) return name;
     static const char* kNames[] = {"Main", "Delay", "Reverb", "Chorus", "Input"};
     if (pair >= 1 && pair <= 16) return "Track " + std::to_string(pair);
     if (pair == 0) return kNames[0];
@@ -100,11 +110,9 @@ inline std::string pairName(int pair, Device dev = kDigitakt2)
 // place is empty with one device.
 inline std::string text(Status s, Device dev = kDigitakt2, const std::string& name = "", const std::string& place = "")
 {
-    if (!place.empty())
-    {
-        if (s.msg == kConnected || s.msg == kConnectedDt1 || s.msg == kConnectedRytm || s.msg == kConnectedDn1) return "Connected: " + name + " " + place;
-        if (s.msg == kAudioOnly) return name + " " + place + ": audio only";
-    }
+    if (!place.empty() && (s.msg == kConnected || s.msg == kConnectedDt1 || s.msg == kConnectedRytm || s.msg == kConnectedDn1 ||
+                           s.msg == kConnectedDn2 || s.msg == kConnectedTonverk))
+        return "Connected: " + name + " " + place;
     switch (s.msg)
     {
         case kStopped: return "Not running";
@@ -115,7 +123,8 @@ inline std::string text(Status s, Device dev = kDigitakt2, const std::string& na
         case kConnectedDt1: return "Connected: Digitakt 1";
         case kConnectedDn1: return "Connected: Digitone 1";
         case kConnectedRytm: return "Connected: Rytm MKII (beta)";
-        case kAudioOnly: return std::string(deviceName(dev)) + ": audio only (beta)";
+        case kConnectedDn2: return "Connected: Digitone II (beta)";
+        case kConnectedTonverk: return "Connected: Tonverk (beta)";
         case kNotOnDt1: return pairName(s.pair, dev) + ": not on " + deviceName(smallLayout(dev) ? dev : kDigitakt1);
         case kNoMidiPort: return "Connected, MIDI port not found";
         case kNoSource: return "No source on";
@@ -136,7 +145,6 @@ inline std::string text(Status s, Device dev = kDigitakt2, const std::string& na
 // midiChoice: 0 Auto, 1 Off, 2.. Track n. name: the MIDI track's sample name, or nullptr.
 inline std::string sampleLine(int midiChoice, uint32_t mask, int midiTrack, const char* name, Device dev = kDigitakt2)
 {
-    if (audioOnly(dev)) return "No MIDI: audio only";
     if (dev == kRytm2 && midiTrack >= 0 && midiTrack < ar2::kTracks)
     {
         // Two tracks share an output: Auto plays the first one, and the line says how to reach the other.
@@ -157,7 +165,7 @@ inline std::string sampleLine(int midiChoice, uint32_t mask, int midiTrack, cons
     if (midiChoice == 1) return "MIDI off";
     if (midiChoice >= 2 && midiChoice - 2 >= trackCount(dev))
         return "T" + std::to_string(midiChoice - 1) + ": unsupported on " + deviceName(dev);
-    const uint32_t t = mask & sources::kTracks;
+    const uint32_t t = mask & trackPairs(dev);
     if (midiChoice == 0 && (t & (t - 1)) != 0) return "MIDI off: several tracks";
     return " ";
 }

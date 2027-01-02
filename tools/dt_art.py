@@ -4,15 +4,16 @@ light up to the value), the source pads, and one abstract background per page.
 
 The backgrounds are original abstract compositions in the spirit of the posters Elektron puts in its
 boxes (flat geometric shapes, op-art lines, a small palette). Two families alternate over the pages:
-"geometry" and "lines". The title "DT Track", the page name and "by Shostak" are baked in (the MPC
+"geometry" and "lines". The title "DT Track", the page name and the SHOSTAK mark are baked in (the MPC
 does not draw fixed-text labels). Shapes stay away from the title and fade out above the knob row.
 
 Angles: degrees, 0 = up, clockwise. A knob sweeps -135..+135. Backgrounds are designed on a
 640 x 314 grid and drawn at twice that, 1280 x 628 (the MPC draws images at their native size).
 """
 import math
+import os
 
-from raster import Canvas, draw_mask, hexc
+from raster import Canvas, draw_mask, hexc, svg_mask
 
 BG = "#111113"
 CREAM = "#e8dcc4"
@@ -27,6 +28,10 @@ TEAL_LIGHT = "#3f9a9f"
 
 KNOB = 96        # knob size in pixels (ring and cap)
 RING_DOTS = 15
+# The author's signature: the approved white SHOSTAK mark 02, a byte-for-byte copy. Never redraw, tint or stretch it.
+MARK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "plugins", "DTTrack", "brand", "source", "02-mark-white.svg")
+MARK_SIZE = 40
+MARK_BOTTOM = 614
 SCALE = 2        # backgrounds: the 640 x 314 design grid drawn at this scale
 
 # (tab, family, accent): the accent colours the ring dots and the lit pads of that page.
@@ -44,7 +49,8 @@ PAGES = [
 DIGIT_SIZE = 28
 WORD_SIZE = 22
 CAPTIONS = [str(n) for n in range(1, 17)] + ["MAIN", "DELAY", "REVERB", "CHORUS", "INPUT", "GLOBAL", "READ", "REC", "ALL", "DRIVE EXT", "DRIVE INT", "BUILD", "CREATE", "POOL", "DEVICE",
-                                                "BD", "SD", "RS/CP", "BT", "LT", "MT/HT", "CH/OH", "CY/CB"]
+                                                "BD", "SD", "RS/CP", "BT", "LT", "MT/HT", "CH/OH", "CY/CB",
+                                                "BUS 1", "BUS 2", "BUS 3", "BUS 4", "SEND 1", "SEND 2", "SEND 3"]
 
 
 def caption_spec(text):
@@ -58,7 +64,7 @@ REC_TITLE = ("RECORD", "SemiBold", 20)
 
 def text_specs():
     """Every text the skin bakes in, for one raster.text_masks() call."""
-    return ([("DT Track", "Bold", 48), ("by Shostak", "Regular", 18), REC_TITLE] +
+    return ([("DT Track", "Bold", 48), REC_TITLE] +
             [(t, "SemiBold", 22) for t, _, _ in PAGES] + [caption_spec(c) for c in CAPTIONS])
 
 
@@ -244,8 +250,13 @@ def _lfo3(c, s):
 _DRAW = {"MAIN": _main, "SRC": _src, "FLTR": _fltr, "AMP": _amp, "FX": _fx, "LFO1": _lfo1, "LFO2": _lfo2, "LFO3": _lfo3}
 
 
+def mark_right(tab):
+    """The mark's right edge: in the corner, on MAIN left of the quarter circle."""
+    return 1110 if tab == "MAIN" else 1250
+
+
 def background(tab, masks):
-    """The page picture, 1280 x 628, with "DT Track", the page name and "by Shostak" baked in."""
+    """The page picture, 1280 x 628, with "DT Track", the page name and the SHOSTAK mark baked in."""
     s = SCALE
     c = Canvas(640 * s, 314 * s, BG)
     _DRAW[tab](c, s)
@@ -253,7 +264,7 @@ def background(tab, masks):
         fade_bottom(c, 170)
     draw_mask(c, masks[("DT Track", "Bold", 48)], 36, 56, "#ffffff")
     draw_mask(c, masks[(tab, "SemiBold", 22)], 40, 94, "#f2f2f2", 0.8)
-    draw_mask(c, masks[("by Shostak", "Regular", 18)], 1150 if tab == "MAIN" else 1250, 614, "#9a9a9c", anchor="right")
+    draw_mask(c, svg_mask(MARK, MARK_SIZE), mark_right(tab), MARK_BOTTOM, "#ffffff", anchor="right")
     if tab == "MAIN":
         x, y, w, h = REC_PANEL
         c.rect(x, y, w, h, "#4a4a4f", radius=12)

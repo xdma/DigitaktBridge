@@ -7,6 +7,7 @@ Colours are (r, g, b) 0..255 plus an alpha 0..1; compositing is "source over" on
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 import tempfile
@@ -186,6 +187,52 @@ FONTS = {"Regular": "TitilliumWeb-Regular.ttf", "SemiBold": "TitilliumWeb-SemiBo
 class Mask:
     def __init__(self, w, h, baseline, cov):
         self.w, self.h, self.baseline, self.cov = w, h, baseline, cov
+
+
+def svg_mask(path, size, rows=16):
+    """The first path of an SVG (absolute M, L, C, Z; filled even-odd) as a Mask, size x size for a square viewBox,
+    baseline at the bottom. The shape is taken as it is: no stroke, no hinting."""
+    with open(path) as f:
+        svg = f.read()
+    x0, y0, vw, vh = (float(v) for v in re.search(r'viewBox="([^"]+)"', svg).group(1).split())
+    toks = re.findall(r"[A-Za-z]|-?\d+(?:\.\d+)?", re.search(r'\sd="([^"]+)"', svg).group(1))
+    k = size / vw
+    w, h = int(size), int(math.ceil(vh * k))
+    edges, pts, cmd, i = [], [], None, 0
+    while i < len(toks):
+        if toks[i].isalpha():
+            cmd = toks[i]
+            i += 1
+            if cmd not in "MLCZ":
+                raise ValueError("%s: path command %s" % (path, cmd))
+            if cmd == "Z":
+                edges += zip(pts, pts[1:] + pts[:1])
+                pts = []
+                continue
+        n = 6 if cmd == "C" else 2
+        v = [float(t) for t in toks[i:i + n]]
+        i += n
+        p = [((v[j] - x0) * k, (v[j + 1] - y0) * k) for j in range(0, n, 2)]
+        if cmd == "C":
+            a, (b, c, d) = pts[-1], p
+            for s in range(1, 33):
+                t = s / 32.0
+                f = ((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3)
+                pts.append(tuple(f[0] * a[m] + f[1] * b[m] + f[2] * c[m] + f[3] * d[m] for m in (0, 1)))
+        else:
+            pts.append(p[0])
+    cov = bytearray(w * h)
+    for y in range(h):
+        line = [0.0] * w
+        for r in range(rows):
+            sy = y + (r + 0.5) / rows
+            xs = sorted(a[0] + (sy - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) for a, b in edges if (a[1] <= sy) != (b[1] <= sy))
+            for l, e in zip(xs[::2], xs[1::2]):
+                for x in range(max(0, int(l)), min(w, int(math.ceil(e)))):
+                    line[x] += max(0.0, min(e, x + 1) - max(l, x))
+        for x in range(w):
+            cov[y * w + x] = min(255, int(round(line[x] * 255.0 / rows)))
+    return Mask(w, h, h, cov)
 
 
 def text_masks(specs):

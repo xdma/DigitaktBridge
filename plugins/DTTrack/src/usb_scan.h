@@ -38,6 +38,7 @@ inline Device deviceForPid(int pid)
         case 0x0b34: return kDigitone2;
         case 0x0b48: return kRytm2;
         case 0x0b36: return kDigitone1;
+        case 0x0b2a: return kTonverk;
         default: return kNoDevice;
     }
 }

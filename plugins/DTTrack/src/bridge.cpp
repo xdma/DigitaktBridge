@@ -164,6 +164,7 @@ bool model(int, Model&) { return false; }
 #include "dn2_desc.h"
 #include "ar2_desc.h"
 #include "dn1_desc.h"
+#include "tv_desc.h"
 #include "usb_dl.h"
 #include "usb_scan.h"
 
@@ -195,6 +196,7 @@ namespace {
 constexpr int kEnginePriority = 14;          // engine threads run at +1 = 15: below the MPC audio
                                              // threads (RR 20), above its MIDI threads (RR 10)
 constexpr double kRetrySeconds = 2.0;        // after a failed start
+constexpr double kSilentSeconds = 5.0;       // an Overbridge 3 stream that has delivered nothing by then is started again
 constexpr double kRefusedRetrySeconds = 10.0;   // ... while other units play: starts cost USB time
 const char* kStatusPath = DTB_STATUS_PATH;   // per plugin, from plugin_id.h
 
@@ -208,7 +210,7 @@ char g_error[256] = "";                 // (manager thread)
 // Overwitch's descriptions of the devices DT Track plays, by product id (usb_scan.h).
 const ow_device_desc* descForPid(int pid)
 {
-    for (const ow_device_desc* d : {&DT2_DESC, &DT1_DESC, &DN2_DESC, &AR2_DESC, &DN1_DESC})
+    for (const ow_device_desc* d : {&DT2_DESC, &DT1_DESC, &DN2_DESC, &AR2_DESC, &DN1_DESC, &TV_DESC})
         if (d->pid == pid) return d;
     return nullptr;
 }
@@ -236,7 +238,7 @@ struct Unit
     // The engine's USB thread.
     Dll dll;
     int outputs = kChannels;             // channels per frame (set before the engine starts, like the next)
-    void (*toRing)(const float*, float*) = nullptr;   // a 12-channel frame into the Digitakt II's layout (device.h)
+    void (*toRing)(const float*, float*) = nullptr;   // a frame of another layout into the Digitakt II's layout (device.h)
 
     // The manager thread.
     UsbUnit where;
@@ -246,6 +248,7 @@ struct Unit
     char error[256] = "";
     int missed = 0;                      // scans in a row that did not see it
     double retryAt = 0;
+    double startedAt = 0;
     double lastT = 0;
     uint64_t lastW = 0;
 
@@ -422,7 +425,7 @@ void startUnit(int i)
     Unit& u = g_units[i];
     if (!u.refused.load()) u.state.store(kStarting);   // (a refused one keeps saying so while it tries)
     u.outputs = (int) u.desc->outputs;                 // (the engine thread starts after this)
-    u.toRing = u.desc == &DN1_DESC ? dn1::toCanonical : dt1::toCanonical;   // (a Rytm MKII's 12 channels are a Digitakt (1)'s)
+    u.toRing = u.desc == &DN1_DESC ? dn1::toCanonical : u.desc == &TV_DESC ? tv::toCanonical : dt1::toCanonical;   // (a Rytm MKII's 12 channels are a Digitakt (1)'s)
     ow_device* dev = (ow_device*) calloc(1, sizeof(ow_device));   // the engine frees it
     dev->desc = *u.desc;
     dev->vid = 0x1935;
@@ -459,6 +462,7 @@ void startUnit(int i)
         return;
     }
     u.engine = engine;
+    u.startedAt = nowSeconds();
     u.error[0] = 0;
 }
 
@@ -471,6 +475,13 @@ void watchUnit(int i)
     if (status > OW_ENGINE_STATUS_STOP)
     {
         if (streamed) u.refused.store(false);
+        // An engine whose packets it cannot read (a new OS) waits for ever without an error.
+        else if (u.desc->version == OW_DEVICE_VERSION_3 && nowSeconds() - u.startedAt > kSilentSeconds)
+        {
+            stopUnit(i);
+            snprintf(u.error, sizeof u.error, "no audio within %.0f s", kSilentSeconds);
+            failed(i);
+        }
         return;
     }
     snprintf(u.error, sizeof u.error, "stream stopped (status %d), reconnecting", status);
@@ -495,16 +506,10 @@ void syncUnits()
     for (UsbUnit& f : found)
     {
         (void) f;
-#ifdef DTTRACK_TEST_AUDIO_ONLY
-        // Test builds only (build.py --define DTTRACK_TEST_AUDIO_ONLY=1): any device plays as a
-        // Digitone II (its own frames, its own layout), to see the audio-only screen and the no-MIDI
-        // path on the MPC without one.
-        f.device = kDigitone2;
-#endif
-#ifdef DTTRACK_TEST_RYTM
-        // Test builds only (--define DTTRACK_TEST_RYTM=1): any device plays as an Analog Rytm MKII, to see
-        // its screen, notes and CC numbers on the MPC without one.
-        f.device = kRytm2;
+#ifdef DTTRACK_TEST_DEVICE
+        // Test builds only (build.py --define DTTRACK_TEST_DEVICE=6, a number of device.h): any device plays as that
+        // one (with its own frames), to see its screen, notes and CC numbers on the MPC without one.
+        f.device = (Device) DTTRACK_TEST_DEVICE;
 #endif
     }
     const std::vector<Ident> ids = identify(found);

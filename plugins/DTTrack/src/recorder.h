@@ -22,6 +22,8 @@
 // The recorder never touches the read position or the latency: recording adds no delay to the audio.
 #pragma once
 
+#include "device.h"
+
 #include <atomic>
 #include <cstdint>
 #include <string>
@@ -91,7 +93,7 @@ std::string lineText();
 // A file's name (without .wav) for a source set: T01, T01+T03, Main, Delay, Reverb, Chorus, Input; the
 // sample name is added when the set is one track ("T01 Kick"). Non-portable characters become '_'. In a take of
 // several devices the files' names begin with the device's (unitTag(): "DT2 T01 Kick", "AR T03 RS_CP").
-std::string fileName(uint32_t mask, const char* sample);
+std::string fileName(uint32_t mask, const char* sample, Device dev = kDigitakt2);
 
 // Tests: stop the copy (the ring runs ahead: a gap); stop the disk thread (it falls behind); the FIFO
 // size for the next take (0: the normal 8 s); the first device's read position.
