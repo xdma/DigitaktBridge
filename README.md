@@ -7,6 +7,7 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
 - Works with the **Digitakt II** (16 stereo tracks, plus Delay, Reverb, Chorus, Main and Input) and the
   **first Digitakt** (8 mono tracks, Main and Input).
 - Works with the **first Digitone** (1.5 beta): 4 stereo synth tracks, Main and Input, with notes, chords and knobs.
+- Works with the **Digitone II** and the **Elektron Tonverk** (1.6 beta): audio, notes and knobs, made without the units.
 - Play the Digitakt track from the MPC's pads, keyboard and sequencer, and shape its sound with the Q-Links: the
   plugin's pages mirror the Digitakt's sections (SRC, FLTR, AMP, FX, LFO1–3).
 - Turning the Digitakt's encoders moves the plugin's knobs too.
@@ -19,10 +20,10 @@ track for each Digitakt track you want, and each one gets its own MPC effects ch
 - All instances on a device share its one USB connection. Each device takes about 8 % of one CPU core, and each extra
   instance costs very little.
 
-## Newest version: 1.5.0-beta.1
+## Newest version: 1.6.0-beta.1
 
-[Download the MPC installer](https://github.com/xdma/DigitaktBridge/releases/download/v1.5.0-beta.1/dt-track-1.5.0-beta.1-mpc.zip)
-· [Release notes](https://github.com/xdma/DigitaktBridge/releases/tag/v1.5.0-beta.1) · [Install](#install)
+[Download the MPC installer](https://github.com/xdma/DigitaktBridge/releases/download/v1.6.0-beta.1/dt-track-1.6.0-beta.1-mpc.zip)
+· [Release notes](https://github.com/xdma/DigitaktBridge/releases/tag/v1.6.0-beta.1) · [Install](#install)
 
 One version for every supported device:
 
@@ -32,9 +33,14 @@ One version for every supported device:
 | Digitakt (first) | audio, notes, knobs, sample names | by the author |
 | Digitone (first), beta | audio, notes and chords, knobs | by the author |
 | Analog Rytm MKII, beta | audio, notes, 18 knobs | by a user; the author has none |
-| Digitone II, beta | audio only | by users; the author has none |
+| Digitone II, beta | audio, notes and chords, knobs | audio by users; notes and knobs (1.6) not yet |
+| Tonverk, beta (1.6) | audio, notes, knobs | not yet: testers wanted |
 
 Recording works with all of them, and BUILD on MPC 3.11.
+
+1.6 has a new USB engine for every device. The author checked it with a first Digitakt only: a Digitakt II and a first Digitone
+were last checked with [1.5.0-beta.1](https://github.com/xdma/DigitaktBridge/releases/tag/v1.5.0-beta.1). If something that
+worked there fails in 1.6, go back to it and please report it.
 
 - **Several devices at once (beta).** DT Track plays every supported device on the MPC's USB together, one per
   instance. The author plays a Digitakt II and a first Digitone together on an MPC Live III (20 instances). Three devices, and
@@ -42,8 +48,10 @@ Recording works with all of them, and BUILD on MPC 3.11.
 - **First Digitone (beta).** Its delay, reverb and chorus are heard only through MAIN.
   [Details](plugins/DTTrack/README.md#first-digitone-beta).
 - **Analog Rytm MKII (beta).** [Settings, limits and what to check](plugins/DTTrack/README.md#analog-rytm-mkii-beta).
-- **Digitone II (beta, audio only).** No notes, knobs or sample names go to it, and the plugin's screen says so.
-  [Details](plugins/DTTrack/README.md#digitone-ii-beta-audio-only).
+- **Digitone II (beta).** Notes and knobs are new in 1.6.
+  [Settings, limits and what to check](plugins/DTTrack/README.md#digitone-ii-beta).
+- **Tonverk (beta, new in 1.6).** Needs Tonverk OS 1.4.0 or newer.
+  [Settings, limits and what to check](plugins/DTTrack/README.md#tonverk-beta).
 
 Please tell me how it goes with your devices in [Issues](https://github.com/xdma/DigitaktBridge/issues).
 
@@ -70,7 +78,7 @@ Status: **prototype**. It works on the author's MPC Live III, but it is young: e
 ## Requirements
 
 - Akai MPC Live III with MPC OS 3.10.1 or later, standalone mode.
-- One or more of: Elektron Digitakt II, the first Digitakt (OS 1.53+), the first Digitone, Analog Rytm MKII, Digitone II.
+- One or more of: Elektron Digitakt II, the first Digitakt (OS 1.53+), the first Digitone, Analog Rytm MKII, Digitone II, Tonverk (OS 1.4.0+).
 - A USB cable from each device to the MPC's **rear USB-A** port (one port each).
 
 ## Install
@@ -93,7 +101,7 @@ network as your computer, the SDK's `mpc_remote.py` (in this repository's `deps/
 the plugin for you, from the downloaded zip or from your own build:
 
 ```bash
-python3 deps/mpc-plugin-sdk/tools/mpc_remote.py <mpc-ip> add dt-track-1.5.0-beta.1-mpc.zip --drive 1
+python3 deps/mpc-plugin-sdk/tools/mpc_remote.py <mpc-ip> add dt-track-1.6.0-beta.1-mpc.zip --drive 1
 ```
 
 ```bash
@@ -163,8 +171,8 @@ Every page and control is described in the **[plugin manual](plugins/DTTrack/REA
 - DT Track cannot read the Digitakt's current settings, so a knob may jump the first time you turn it.
 - No audio from the MPC to the Digitakt.
 - Digitakt II, the first Digitakt and the first Digitone support audio and MIDI. The first Digitone sends its delay,
-  reverb and chorus only inside Main, so its separate tracks come without them. Digitone II support is audio only
-  (users report it works; the author has none). Analog Rytm MKII support (audio, notes, most knobs)
+  reverb and chorus only inside Main, so its separate tracks come without them. Digitone II audio was
+  checked by users; its notes and knobs, and everything about the Tonverk, were checked by nobody yet (the author has neither). Analog Rytm MKII support (audio, notes, most knobs)
   was checked by a user, not by the author.
 - Several devices at once is a beta: checked on an MPC with a Digitakt II and a first Digitone. An instance plays one device, not a mix of two.
 - Each device has its own clock, so recordings of two devices drift apart slowly (an estimate from

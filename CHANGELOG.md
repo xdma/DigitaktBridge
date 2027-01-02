@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.6.0-beta.1 (2027-01-02)
+
+- Added experimental **Elektron Tonverk** support (Tonverk OS 1.4.0 or newer): audio of its 8 tracks, 4 buses, 3 sends, Main
+  and Input, notes from the MPC, knobs, recording and BUILD. Made without a Tonverk; no Tonverk hardware verification.
+- **Digitone II: notes and knobs.** It was audio only. Chords from the MPC on tracks 1-16, the filter, amp and effect knobs,
+  LFO1 and LFO2, both ways. Made without a Digitone II; the MIDI part has no hardware verification.
+- The SHOSTAK mark replaces "by Shostak" on the plugin's pages.
+- Checked on an MPC Live III with a first Digitakt: audio, notes, knobs, a cable pulled and plugged in again. A Digitakt II and a
+  first Digitone were not tried with this version.
+- The USB engine follows Overwitch's current version, which knows the Tonverk's newer Overbridge protocol.
+
 ## 1.5.0-beta.1 (2026-12-29)
 
 - **Several devices at once.** DT Track opens every supported device on USB. Each instance plays one of them: DEVICE

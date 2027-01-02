@@ -29,7 +29,8 @@ Chat in Russian. Code, comments, commits and docs in English.
   (build.py does not catch undefined symbols, and the MPC would fail to load the plugin).
 - DT Track's skin is `plugins/DTTrack/skins/`, written by `python3 tools/make_skin.py` (macOS: text via
   `tools/text_masks.swift`) from `tools/dt_art.py`; build.py copies it. Re-run after changing parameters or art,
-  then `tools/test_skin.py` and `tools/test_art.py`. MPC skin facts (no Text labels, no label over a button,
+  then `tools/test_skin.py` and `tools/test_art.py`. The corner mark is `plugins/DTTrack/brand/source/02-mark-white.svg`: never
+  redraw, tint or stretch it. MPC skin facts (no Text labels, no label over a button,
   images not scaled): `docs/feasibility.md` step 11.
 - The Sounds mode tile and Track Edit icon (`plugins/DTTrack/browser_images/`) are drawn by `python3 tools/make_tile.py`.
 - MPC 3.11 DT Link (`docs/feasibility.md` step 16): the controller script and the diagnostics launcher live in
@@ -53,8 +54,9 @@ Chat in Russian. Code, comments, commits and docs in English.
 - Digitakt II on the MPC's rear USB-A port, USB CONFIG = Overbridge. 42 output channels at 48 kHz; the MPC runs at
   44.1 kHz. DT Track also supports the first Digitakt (Dima has one too): 12 channels, mono tracks, own CC
   numbers (`plugins/DTTrack/src/device.h`, `docs/feasibility.md` step 12). First Digitone (Dima has one): 4 stereo tracks,
-  notes, own CC numbers, effects only inside Main (step 18). Digitone II: audio-only beta (1.2.0-beta.1), no unit here,
-  users report it works (step 15). Analog Rytm MKII: beta
+  notes, own CC numbers, effects only inside Main (step 18). Digitone II: audio since 1.2.0-beta.1 (users
+  report it works, step 15), notes and knobs since 1.6.0-beta.1 (step 19), no unit here. Tonverk: audio, notes, knobs (1.6.0-beta.1, step 19),
+  Overbridge 3, no unit here, never ran with one. Analog Rytm MKII: beta
   with notes and knobs (1.4.0-beta.1), no unit here (`docs/feasibility.md` step 17).
 - Several devices at once (1.5.0-beta.1, `docs/feasibility.md` step 18): one "unit" (place 0-7, `units.h`) per device, each
   with its own ring, clock model, timeline and MIDI connection. Checked on the MPC with a Digitakt II and a first Digitone

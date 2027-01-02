@@ -2,8 +2,7 @@
 
 Plays one Digitakt track live on an MPC track, over USB (Overbridge), so each Digitakt track can get its own
 MPC effects. Works with a Digitakt II and with the first Digitakt (see "First Digitakt" below), and, as a beta,
-works with the first Digitone (see "First Digitone (beta)") and with an Analog Rytm MKII (see "Analog Rytm MKII (beta)") and plays a Digitone II's audio (see "Digitone II
-(beta, audio only)"). You can also play that track from the MPC (pads, keyboard, sequencer) and shape it with the Q-Links.
+works with the first Digitone (see "First Digitone (beta)") and with an Analog Rytm MKII (see "Analog Rytm MKII (beta)") with a Digitone II (see "Digitone II (beta)") and with a Tonverk (see "Tonverk (beta)"). You can also play that track from the MPC (pads, keyboard, sequencer) and shape it with the Q-Links.
 Prototype.
 
 ## Use
@@ -48,7 +47,7 @@ SETTINGS → MIDI CONFIG:
 
 | Menu | Setting | Why |
 | --- | --- | --- |
-| CHANNELS | Track N on channel N (1–16; 1–8 on a first Digitakt, 1–4 on a first Digitone) | DT Track sends to the track's own channel |
+| CHANNELS | Track N on channel N (1–16; 1–8 on a first Digitakt or a Tonverk, 1–4 on a first Digitone) | DT Track sends to the track's own channel |
 | PORT CONFIG → INPUT FROM | USB or MIDI+USB | notes and CCs arrive over USB |
 | PORT CONFIG → RECEIVE NOTES, RECEIVE CC/NRPN | ON | |
 | PORT CONFIG → OUTPUT TO | USB or MIDI+USB | so DT Track's knobs follow the Digitakt's encoders |
@@ -125,22 +124,63 @@ Since 1.5. Set its USB CONFIG to Overbridge and its MIDI as in the table above. 
   destinations, LFO3 (it has two), READ and sample names. The Digitone's MIDI tracks are not played.
 - BUILD names the tracks "DN 1"-"DN 4"; recordings of several devices begin with "DN1".
 
-### Digitone II (beta, audio only)
+### Digitone II (beta)
 
-DT Track also plays a Digitone II's Overbridge audio: Main, Track 1-16, Delay, Reverb, Chorus and Input, the same
-pads as with a Digitakt II, with recording. Set the Digitone II's USB CONFIG to Overbridge. This is a beta: it
-was written without a Digitone II to test on, from the layout Overwitch publishes for it (the same as the Digitakt
-II's). Users who tried it report that it works.
+Audio since 1.2, notes and knobs since 1.6. Written without a Digitone II to test on: the audio from the layout Overwitch
+publishes for it, the CC numbers from its manual. Users report that the audio works; nobody has checked the MIDI part yet.
 
-- Audio only: DT Track sends the Digitone II no notes, CCs or SysEx. Its sounds and CC numbers differ from the
-  Digitakt's, and they need the unit on the desk to be checked.
-- The screen says so: the status line reads "Digitone II: audio only (beta)", the second line "No MIDI: audio
-  only". On MAIN, Transpose, MIDI and READ disappear (Volume and Extra stay); the other pages show "Audio only on
-  Digitone II" instead of their knobs (their Q-Links still move the values, which go nowhere).
-- Play the Digitone II from its own sequencer or from an MPC MIDI track sent to it.
-- Please check, and report what you find (a photo of the MAIN page helps): the status line connects; every pad
-  plays the right track; no clicks or dropouts over a long session; the track pads' level against MAIN (DT Track
-  adds +9 dB to everything but Main, measured on Digitakts) and any clipping, also in recorded WAV files.
+Set its USB CONFIG to Overbridge and its MIDI as in the table above. Two things differ there:
+
+- CHANNELS: set TRACK 9-16 CH to 9-16 as well, and move FX CONTROL CH and AUTO CH to channels no track uses, or off.
+- To have its encoders move DT Track's knobs: PARAM OUTPUT = CC, ENCODER DEST = INT+EXT, OUTPUT CH = TRK CH.
+
+What to expect:
+
+- **Pads.** The same as with a Digitakt II: tracks 1-16, MAIN, DELAY, REVERB, CHORUS, INPUT.
+- **Notes.** The MPC's pads, keyboard and sequencer play the track's sound with velocity, chords included.
+- **Knobs that work:** the FLTR and AMP pages; Delay, Reverb, Chorus, Drive; Speed, Depth and Wave of LFO1 and LFO2.
+- **Hidden:** the SRC page's knobs (a sampler's), the LFOs' destinations, LFO3 (the Digitone II has no CCs for it), READ and
+  sample names.
+
+Please check, and report what you find, with the Digitone II's OS version and a DT Track Diag report (MPC 3.11) or
+`/tmp/dttrack-status.txt` and `/tmp/dttrack-midi.txt`:
+
+1. The first line reads "Connected: Digitone II (beta)". If it reads "Connected, MIDI port not found", the audio works, but
+   its MIDI port was not found.
+2. Each pad plays the right track, without clicks over a long session; the track pads' level against MAIN (DT Track adds
+   +9 dB to everything but Main, measured on Digitakts) and any clipping, also in recorded WAV files.
+3. Notes and a chord play the track you chose, also tracks 9-16.
+4. Each knob moves the right parameter, and turning the Digitone II's encoder moves DT Track's knob.
+
+### Tonverk (beta)
+
+Since 1.6. Written without a Tonverk to test on: the audio from Overwitch's reverse-engineered Overbridge 3 support, the CC
+numbers from the Tonverk's manual. It has never run with a real Tonverk. Save your MPC project before you try it.
+
+On the Tonverk: OS 1.4.0 or newer (1.5.0 or newer is better), the USB mode set to Overbridge, and in MIDI CONFIG: INPUT FROM
+including USB, RECEIVE NOTES and RECEIVE CC/NRPN on, track N on channel N.
+
+- **Pads.** MAIN shows tracks 1-8, BUS 1-4, MAIN, SEND 1-3 and INPUT. The track and bus outputs come after their insert
+  effects. A track sent to a bus is probably heard in both, so playing both doubles it.
+- **Notes.** They go to tracks 1-8 at their own pitch. Buses and sends get none. A Subtracks machine plays its subtracks by the
+  notes 60, 62, 64, 65, 67, 69, 71, 72.
+- **Knobs that work:** Tune and Level; the FLTR and AMP pages; Send 1-3 (in the places of Delay, Reverb and Chorus) and Drive;
+  Speed and Depth of LFO1 and LFO2. On a Subtracks machine most of them do nothing. On Grainer and Stretcher machines two of
+  the filter's CCs (71 and 77) mean something else.
+- **Hidden:** Start, Length, the LFOs' destinations and waves, LFO3, READ and sample names.
+- If the Tonverk offers no MIDI port in Overbridge mode, the audio plays, the knobs disappear after about 3 seconds, and the
+  pages read "No MIDI port on Tonverk". That is a result worth reporting.
+
+Please check, and report what you find, with the Tonverk's OS version and a DT Track Diag report (MPC 3.11) or
+`/tmp/dttrack-status.txt` and `/tmp/dttrack-midi.txt`:
+
+1. The first line reads "Connected: Tonverk (beta)" and you hear it.
+2. Each pad plays the right track, bus or send; no clicks over a long session; the pads' level against MAIN (DT Track adds
+   +9 dB to everything but Main) and any clipping.
+3. Whether the knobs are there or the pages read "No MIDI port on Tonverk".
+4. Notes play the right track, and each knob moves the right parameter.
+5. With a Linux computer at hand: the output of `lsusb -v -d 1935:0b2a`, `amidi -l` and `cat /proc/asound/cards`, with the
+   Tonverk in Overbridge mode.
 
 ## Pages
 
@@ -276,8 +316,9 @@ DT Track's status, plugins, scripts and filtered logs. Passwords from the MPC's 
   instance added while it runs earlier in the host cycle than the ones already playing may stay one block
   (about 3 ms) behind; re-adding it fixes it. Only matters when summing correlated sources (Main plus a track).
 - Several devices at once: beta, checked on an MPC with a Digitakt II and a first Digitone (see [Several devices](#several-devices)).
-- Not done: sending audio to the Digitakt; MIDI to a Digitone II; Overbridge devices other than the Digitakt II,
-  the first Digitakt, the first Digitone, the Analog Rytm MKII and the Digitone II (Tonverk needs Overwitch's new Overbridge 3 engine).
+- Not checked with the real unit: the Tonverk, and a Digitone II's notes and knobs.
+- Not done: sending audio to the Digitakt; Overbridge devices other than the Digitakt II, the first Digitakt, the first
+  Digitone, the Digitone II, the Analog Rytm MKII and the Tonverk.
 
 On the MPC, `/tmp/dttrack-status.txt` (audio) and `/tmp/dttrack-midi.txt` (MIDI, sample names) show what is going on, with a
 block for each device.

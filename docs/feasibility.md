@@ -428,6 +428,7 @@ Not measured: there is no Digitone II here. Users asked for it; the beta is for 
   Overbridge protocol 2.1, 8 inputs, 42 outputs. Its input and output track list (names and sample sizes) is
   identical to the Digitakt II's, so `dn2_desc.h` is `dt2_desc.h` with the pid and name changed, and its frames go
   into the ring unchanged. The engine at our pinned commit handles protocol 2.1 by version, not by device.
+- (Since step 19 the Digitone II has notes and knobs; `audioOnly` and both test defines are gone, see there.)
 - Audio only (device.h `audioOnly`): no MIDI target, no CCs in or out, so neither its CC map nor whether its MIDI
   port shows up next to Overbridge matters yet. The MIDI worker looks for an ALSA client named "Digitakt" and so
   never connects to a Digitone II.
@@ -448,7 +449,7 @@ Not measured: there is no Digitone II here. Users asked for it; the beta is for 
   engineered (PR #109, merged as #119, OS 1.5.0 wire fix 7d9b309). 36 outputs: Main, Track 1-8, Bus 1-4, Send 1-3,
   In A, In B, Click & Preview. Its manual (OS 1.4.0, appendix D) has a full CC table, but Overbridge mode is
   "multitrack audio only" there and the USB modes exclude each other. It needs the new engine ported and never ran
-  on the MPC's USB stack: wait for the Digitone II beta's results.
+  on the MPC's USB stack: wait for the Digitone II beta's results. (Done in step 19.)
 
 ## Step 16: MPC 3.11, DT Link: BUILD, POOL, launcher (2026-12-17)
 
@@ -634,3 +635,40 @@ Two streams at once run on the MPC: a Digitakt II with a first Digitone, 2026-12
    `/tmp/dttrack-status.txt`.
 4. One cable pulled: the other plays without clicks, the first comes back. A project saved, then loaded without one.
 5. The same through a USB hub.
+
+## Step 19: Tonverk, and MIDI for the Digitone II, beta (2027-01-01)
+
+Not measured: there is neither a Tonverk nor a Digitone II here. Version 1.6.0-beta.1. Design:
+`docs/superpowers/specs/2027-01-01-dttrack-tonverk-dn2-midi-design.md`.
+
+- **Engine.** Overwitch moved from the old pin to `2412fe6` (`third_party/overwitch/SOURCE.txt`), which has Overbridge 3.
+  `tools/port_engine.py` `port_v3()` changes its version 3 part: the clock FIFO belongs to the engine (two devices), transfers in
+  flight are counted, stopping cancels them and waits, they are freed after `libusb_close`.
+- **Tonverk** (pid 2858, 0x0B2A, `tv_desc.h` from `res/devices.json`): isochronous, interfaces 3 (in, 0x83) and 4 (out, 0x03),
+  24 packets in and 3 out per transfer, 36 channels of 32 bit. `kBlocksPerTransfer` stays 24.
+  - Ring places: tracks 1-8 in pairs 1-8, buses 1-4 in 9-12, sends 1-3 in 17-19, In A/B in 20; Click & Preview dropped.
+  - Only tracks count for MIDI = Auto and for what BUILD picks by itself (`trackPairs()`).
+  - A stream without audio for 5 s is started again (`kSilentSeconds`, `bridge.cpp`).
+  - Whether Linux keeps its MIDI port while the audio interfaces are claimed is unknown. Without one for 3 s of stream the
+    display parameter Audio Only turns 1 and the skin shows "No MIDI port on Tonverk" instead of the knobs.
+- **Digitone II MIDI.** CC numbers from its manual (`cc_params.h`, `Def::dn2`). No LSB is sent: 32 above LFO speed and depth are
+  other parameters there. To ask a tester: CC 105 with LFO1 DEST = filter Freq (expected 67).
+- **Screen.** New display parameters Tonverk (98) and Digitone II (99).
+- **Test builds:** `--define DTTRACK_TEST_DEVICE=<number in device.h>` plays any device as that one (3 Digitone II, 6 Tonverk). It replaces
+  `DTTRACK_TEST_AUDIO_ONLY` and `DTTRACK_TEST_RYTM` of steps 15 and 17.
+- **Checked on the Mac (2027-01-01):** `test_engine` runs the generated engine against a fake libusb (Tonverk and Digitone II
+  decoding, a broken packet, two Tonverks, unplugging, transfers that do not cancel); every CC of both devices; every device
+  through every helper; the skin. No real USB.
+- **Checked on the MPC (2027-01-02), OS 3.11, one first Digitakt**, 1.6.0-beta.1 installed over 1.5.0-beta.1:
+  - A saved project with nine instances came back with every source and MIDI channel. Dima: clean sound, the pads play the
+    track, FLTR Freq works both ways. No new resync or underrun except around the pulled cable (four minutes watched).
+  - Cable pulled for about 5 s: it came back by itself, sound and MIDI. Each instance counted about 62 resyncs meanwhile.
+  - Engine thread 6.0 % of one core, MIDI 2.7 %, the whole MPC app 61 % with the plugin's screen open.
+  - The Digitakt playing as a Tonverk (`DTTRACK_TEST_DEVICE=6`): MAIN with 1-8, BUS 1-4, SEND 1-3 and no READ; SRC with Tune
+    and Level; FX reads "Send1 0"; LFO1 with two knobs; LFO3 "Not supported on Tonverk". A project made with the Digitakt read
+    "Digitakt 1 not connected" and DEVICE took the other one.
+  - Playing as a Digitone II (`=3`): the Digitakt II's pads without READ; SRC "Not supported on Digitone II"; LFO1 without Dst.
+  - The SHOSTAK mark (`plugins/DTTrack/brand/source/`, drawn by `raster.svg_mask`) in place of "by Shostak": whole and readable on
+    all eight pages.
+- **Not checked:** a real Tonverk or Digitone II; a Digitakt II and a first Digitone with the new engine; two devices at once, REC,
+  POOL and BUILD with this version; the "No MIDI port on Tonverk" screen on the MPC; a session of hours.
